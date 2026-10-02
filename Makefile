@@ -1,5 +1,10 @@
 .PHONY: help init init-host init-env init-dirs init-gitignore init-ssh-key init-ssh-config \
-	openspec-init
+	openspec-init db-up db-apply db-down db-reset db-psql
+
+# Инфраструктура данных проекта описана в docker-compose.yaml (он подключает файл
+# окружения агента через include). Все цели БД ходят через него явным -f, чтобы не
+# зависеть от того, какой compose-файл выберет docker по умолчанию.
+COMPOSE_DB = docker compose -f docker-compose.yaml
 
 .DEFAULT_GOAL := help
 
@@ -140,3 +145,26 @@ openspec-init: ## Развернуть инструменты SDD: openspec init
 	mkdir -p "$$accounts/$$profile"
 	docker compose --profile claude run --rm -T claude \
 		openspec init --tools claude --language ru
+
+# Поднять ClickHouse в фоне. Том состояния наполняет сервис инициализации (db-apply),
+# а не эта цель: здесь только запускается сама СУБД.
+db-up: ## Поднять ClickHouse (foundary-clickhouse)
+	$(COMPOSE_DB) up -d foundary-clickhouse
+
+# Накатить DDL-миграции и загрузить перенесённые данные через одноразовый init-сервис.
+# Идемпотентно: CREATE ... IF NOT EXISTS, данные грузятся TRUNCATE + INSERT.
+db-apply: ## Накатить миграции и загрузить данные (foundary-clickhouse-init)
+	$(COMPOSE_DB) up foundary-clickhouse-init
+
+# Остановить сервисы БД; том состояния сохраняется.
+db-down: ## Остановить сервисы БД (данные в томе сохраняются)
+	$(COMPOSE_DB) down
+
+# Снести сервисы БД вместе с томом состояния — следующий db-up/db-apply поднимет всё с нуля.
+db-reset: ## Снести сервисы БД вместе с томом состояния (ОСТОРОЖНО)
+	$(COMPOSE_DB) down -v
+
+# Открыть clickhouse-client внутри контейнера СУБД.
+db-psql: ## Открыть clickhouse-client в контейнере foundary-clickhouse
+	$(COMPOSE_DB) exec foundary-clickhouse \
+		clickhouse-client --user $${CLICKHOUSE_USER} --password $${CLICKHOUSE_PASSWORD}
