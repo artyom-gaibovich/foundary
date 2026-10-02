@@ -1,0 +1,6 @@
+.env
+.ssh/
+.claude-accounts/
+.idea
+.foundary.iml
+foundary.iml
