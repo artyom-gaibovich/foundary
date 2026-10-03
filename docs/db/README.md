@@ -46,6 +46,7 @@ Airflow (репозиторий `career-system`) и правил/резюме (�
 | `hh` | сырьё вакансий hh.ru и результаты LLM-шагов | `vacancies`, `prompts`, `vacancy_filters`, `vacancy_extractions` | `career-system` (схема `public`) |
 | `rules` | реестр правил резюме | `category`, `rule`, `role`, `role_pack`, `changelog` | `cv-system` (схема `rules`) |
 | `resume` | канонические резюме | `candidate`, `resume` | `cv-system` (схема `resume`) |
+| `analysis` | аналитические артефакты сценариев cv-system поверх `resume`/`hh` | `resume_review`, `adapt_plan`, `reject_analysis`, `cover_letter`, `publication` | `cv-system` (файлы `output/*`) |
 
 ---
 
@@ -70,6 +71,9 @@ Airflow (репозиторий `career-system`) и правил/резюме (�
   (он разрешил `SERIAL`/`RETURNING`-идентификаторы), затем `COPY ... TO STDOUT`.
 
 Данные грузятся сервисом инициализации идемпотентно: `TRUNCATE` + `INSERT ... FORMAT TabSeparated`.
+
+Домен `analysis` переносимых данных не имеет: его таблицы создаются пустыми и наполняются новыми
+прогонами команд cv-system (решение «только вперёд», без бэкофилла существующих `output/*`).
 
 ---
 
@@ -107,3 +111,4 @@ make db-reset   # снести вместе с томом
 | Версия | Дата | Задача | Агент | Модель | Описание изменений |
 |--------|------|--------|-------|--------|--------------------|
 | 1.0.0 | 2026-10-03 | Перенос БД из career-system и cv-system в ClickHouse | Claude Code | Claude Opus 4.8 | Начальное создание: `schema.sql` (базы `hh`/`rules`/`resume`), миграции `migrations/sql/`, перенесённые данные `data/`, сервис ClickHouse и инициализации в `docker-compose.yaml`, цели `make db-*` |
+| 1.1.0 | 2026-10-03 | Задача 001: домен analysis + перенос команд cv-system под ClickHouse | Claude Code | Claude Opus 4.8 | Добавлена база `analysis` — аналитические артефакты сценариев cv-system поверх `resume`/`hh`: `resume_review`, `adapt_plan`, `reject_analysis`, `cover_letter`, `publication` с дочерними таблицами; append-only `MergeTree`, `id` через `max(id)+1`, связи в `COMMENT`. Наполнение «только вперёд», без бэкофилла `output/*` |
