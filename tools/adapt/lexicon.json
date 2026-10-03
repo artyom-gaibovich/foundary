@@ -1,0 +1,44 @@
+{
+  "_note": "Лексикон нишевой адаптации: стоп-слова (грамматический шум), синонимы к канону площадки и доменный словарь (whitelist_extra). Whitelist для канала 2 = токены из skills.csv (загружаются в рантайме) ∪ whitelist_extra. Перенесён из cv-system/tools/adapt/lexicon.json без изменений.",
+  "stopwords": [
+    "опыт", "работа", "год", "лет", "или", "для", "знание", "знания",
+    "понимание", "умение", "умения", "система", "системы", "стек",
+    "коммерческий", "уверенный", "новый", "участвовать", "команда",
+    "решение", "решения", "код", "разработка", "разрабатывать",
+    "проектирование", "написание", "поддержка", "участие", "наличие",
+    "хороший", "высокий", "большой", "плюс", "будет", "также", "уровень",
+    "область", "задача", "задачи", "процесс", "работать", "разработчик",
+    "требование", "требования", "обязанность", "обязанности", "год+",
+    "it", "архитектура", "язык", "языки", "управление", "по", "и", "с",
+    "английский", "родной", "средний", "продвинутый", "начальный",
+    "b1", "b2", "c1", "c2", "a1", "a2"
+  ],
+  "synonyms": {
+    "go": "golang",
+    "apache kafka": "kafka",
+    "rest api": "rest",
+    "restful": "rest",
+    "restful api": "rest",
+    "https": "http",
+    "k8s": "kubernetes",
+    "postgres": "postgresql",
+    "psql": "postgresql",
+    "ci cd": "ci/cd",
+    "cicd": "ci/cd",
+    "gitlab ci": "gitlab",
+    "микросервисы": "микросервисная архитектура",
+    "микросервис": "микросервисная архитектура"
+  },
+  "whitelist_extra": [
+    "grpc", "protobuf", "proto3", "graphql", "websocket", "soap", "xml", "json",
+    "greenplum", "clickhouse", "elasticsearch", "mongodb", "mongo", "tarantool",
+    "cassandra", "scylladb", "victoriametrics", "s3", "minio", "helm", "jenkins",
+    "gitlab", "bitbucket", "argocd", "terraform", "ansible", "istio", "nginx",
+    "prometheus", "grafana", "jaeger", "opentelemetry", "loki", "elk",
+    "chi", "gin", "fiber", "gorm", "sqlx", "pgx", "sqlc",
+    "debezium", "cdc", "nats", "rabbitmq", "temporal", "saga",
+    "ddd", "tdd", "solid", "oauth", "oauth2", "jwt", "oidc", "ldap", "keycloak",
+    "pprof", "goroutine", "grpc-gateway", "swagger", "openapi", "pgbouncer",
+    "patroni", "sonarqube", "aws", "gcp", "yandex", "vault"
+  ]
+}
