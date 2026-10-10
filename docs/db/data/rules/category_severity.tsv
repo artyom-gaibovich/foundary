@@ -19,6 +19,9 @@ IN	soft	2
 KW	blocker	0
 KW	weak	1
 KW	soft	2
+LOG	blocker	0
+LOG	weak	1
+LOG	soft	2
 PLAT	blocker	0
 PLAT	weak	1
 PLAT	soft	2

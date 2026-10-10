@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from .client import next_id
 
 FX_CATEGORY = "FX"
+LOG_CATEGORY = "LOG"
 
 
 def fetch_fx_rule_ids(client):
@@ -17,6 +18,15 @@ def fetch_fx_rule_ids(client):
     res = client.query(
         "SELECT id FROM rules.rule WHERE category_id = {c:String} ORDER BY id",
         parameters={"c": FX_CATEGORY},
+    )
+    return [row[0] for row in res.result_rows]
+
+
+def fetch_log_rule_ids(client):
+    """Коды правил категории LOG из rules.rule — семантический слой гейта review."""
+    res = client.query(
+        "SELECT id FROM rules.rule WHERE category_id = {c:String} ORDER BY id",
+        parameters={"c": LOG_CATEGORY},
     )
     return [row[0] for row in res.result_rows]
 

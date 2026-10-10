@@ -176,11 +176,14 @@ def duplicate_skill_groups(skills):
     return groups
 
 
-def build_report(resume, source_label="", fx_rule_ids=None):
+def build_report(resume, source_label="", fx_rule_ids=None, log_rule_ids=None):
     """Строит JSON-отчёт валидации по каноническому резюме (dict).
 
     source_label — метка источника резюме (version_label), кладётся в meta.resume.
     fx_rule_ids — список кодов правил FX из rules.*, попадает в fx_rules_used.
+    log_rule_ids — список кодов правил LOG из rules.*, попадает в log_rules_used:
+        LOG — семантический (LLM/человек) слой поверх детерминированного движка, его
+        вердикт эвристиками не выносится.
     """
     experience = resume.get("experience") or []
     total, hollow, thin = 0, 0, 0
@@ -242,7 +245,7 @@ def build_report(resume, source_label="", fx_rule_ids=None):
             "resume": source_label,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "target_role": (resume.get("meta") or {}).get("target_role"),
-            "rules": "FX (rules.rule) + CR-002",
+            "rules": "FX (rules.rule) + CR-002 + LOG",
         },
         "summary": {
             "overall_prelim": overall,
@@ -265,4 +268,5 @@ def build_report(resume, source_label="", fx_rule_ids=None):
                        else "предварительно достаточно глубины для адаптации; финальный вердикт — за ревью/LLM"),
         },
         "fx_rules_used": sorted(fx_rule_ids or []),
+        "log_rules_used": sorted(log_rule_ids or []),
     }

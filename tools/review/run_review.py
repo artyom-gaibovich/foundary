@@ -7,7 +7,7 @@
 
 Шаги:
   1. прочитать каноническое резюме из resume.* (store.resume_repo);
-  2. взять коды правил FX из rules.* (store.review_repo.fetch_fx_rule_ids);
+  2. взять коды правил FX и LOG из rules.* (store.review_repo.fetch_fx_rule_ids / fetch_log_rule_ids);
   3. прогнать детерминированный движок (report.build_report);
   4. записать результат в analysis.* (store.review_repo.save_review).
 
@@ -40,7 +40,10 @@ def main(argv=None):
     client = get_client()
     resume = resume_repo.read_resume_canonical(client, args.resume_version, args.candidate, args.variant)
     fx_ids = review_repo.fetch_fx_rule_ids(client)
-    report_dict = report.build_report(resume, source_label=args.resume_version, fx_rule_ids=fx_ids)
+    log_ids = review_repo.fetch_log_rule_ids(client)
+    report_dict = report.build_report(
+        resume, source_label=args.resume_version, fx_rule_ids=fx_ids, log_rule_ids=log_ids,
+    )
 
     candidate = args.candidate or (resume.get("meta") or {}).get("candidate_slug")
     review_id = review_repo.save_review(client, report_dict, args.resume_version, candidate)
