@@ -4,15 +4,15 @@
 
 Перенесён из cv-system/tools/adapt/plan.py. Отличия адаптации под foundary:
   * build_plan принимает каноническое резюме как dict (а не путь к файлу) — читается из resume.*;
-  * артефакты частотного анализа (Prospector) остаются внешними CSV-файлами: это вход ниши,
-    в БД его нет; пути к четырём CSV передаются явно (resolve_artifacts помогает собрать их
-    из каталога и префикса).
+  * частотный анализ ниши собирается прямым SQL по общей БД hh.* (tools/adapt/frequency.py),
+    а не читается из внешних CSV Prospector: build_plan получает уже готовые строки спроса
+    по четырём источникам (skills/requirements/responsibilities/nice_to_have) в той же форме,
+    что раньше лежала в words.csv/skills.csv.
 
 Реализует SS-002 (словарь спроса ниши), SS-003 (covered/gap по evidence резюме), SS-004 (список
 навыков под кэп). Формулировки (SS-005) — LLM-часть поверх этого плана. Чистый Python 3.
 """
 
-import csv
 import os
 import re
 from datetime import datetime, timezone
@@ -50,12 +50,6 @@ def canonicalize(term, synonyms):
     return synonyms.get(t, t)
 
 
-def read_csv_rows(path):
-    """Читает CSV с BOM и заголовком; возвращает список dict со строковыми значениями."""
-    with open(path, encoding="utf-8-sig", newline="") as fh:
-        return list(csv.DictReader(fh))
-
-
 def parse_float(value):
     try:
         return float(str(value).replace(",", "."))
@@ -63,10 +57,10 @@ def parse_float(value):
         return 0.0
 
 
-def load_skills(path, synonyms, stopwords):
-    """skills.csv: skill, df, df_pct. Дедуп по канону (max df_pct)."""
+def load_skills(rows, synonyms, stopwords):
+    """Строки спроса skills: skill, df, df_pct. Дедуп по канону (max df_pct)."""
     best = {}
-    for row in read_csv_rows(path):
+    for row in rows:
         name = normalize(row.get("skill") or row.get("word"))
         if not name or name in stopwords or LANG_RE.search(name):
             continue
@@ -80,10 +74,10 @@ def load_skills(path, synonyms, stopwords):
     return sorted(best.values(), key=lambda r: r["df_pct"], reverse=True)
 
 
-def load_words(path, synonyms, stopwords, whitelist):
-    """words.csv (requirements/responsibilities/nice_to_have). Только термины из whitelist."""
+def load_words(rows, synonyms, stopwords, whitelist):
+    """Строки спроса requirements/responsibilities/nice_to_have. Только термины из whitelist."""
     best = {}
-    for row in read_csv_rows(path):
+    for row in rows:
         word = normalize(row.get("word") or row.get("skill"))
         if not word or word in stopwords:
             continue
@@ -162,27 +156,21 @@ def cap_for_profile(profile, cap):
     return cap
 
 
-def resolve_artifacts(artifacts_dir, prefix):
-    """Четыре пути CSV из каталога частотки и префикса комплекта."""
-    d, p = artifacts_dir, prefix
-    return (
-        os.path.join(d, f"{p}_skills", "skills.csv"),
-        os.path.join(d, f"{p}_requirements", "words.csv"),
-        os.path.join(d, f"{p}_responsibilities", "words.csv"),
-        os.path.join(d, f"{p}_nice_to_have", "words.csv"),
-    )
+def build_plan(resume, skills_rows, req_rows, resp_rows, nice_to_have_rows,
+               profile="balance", cap=30, target_role=None, source_label="", niche=None):
+    """Каноническое резюме (dict) + 4 набора строк спроса ниши → план адаптации (dict).
 
-
-def build_plan(resume, skills_path, req_path, resp_path, nice_to_have_path,
-               profile="balance", cap=30, target_role=None, source_label=""):
-    """Каноническое резюме (dict) + 4 CSV ниши → план адаптации (dict)."""
+    skills_rows/req_rows/resp_rows/nice_to_have_rows — строки частотки из hh.* (frequency.py)
+    в форме words.csv/skills.csv. niche — фильтры частотки для meta (search_query, experience,
+    sources и пр.), чтобы план фиксировал, по какому спросу он собран.
+    """
     stopwords, synonyms, whitelist_extra = load_lexicon()
 
-    skills = load_skills(skills_path, synonyms, stopwords)
+    skills = load_skills(skills_rows, synonyms, stopwords)
     whitelist = build_whitelist(skills, whitelist_extra)
-    requirements = load_words(req_path, synonyms, stopwords, whitelist)
-    responsibilities = load_words(resp_path, synonyms, stopwords, whitelist)
-    nice_to_have = load_words(nice_to_have_path, synonyms, stopwords, whitelist)
+    requirements = load_words(req_rows, synonyms, stopwords, whitelist)
+    responsibilities = load_words(resp_rows, synonyms, stopwords, whitelist)
+    nice_to_have = load_words(nice_to_have_rows, synonyms, stopwords, whitelist)
 
     evidence_text, evidence_tokens = resume_evidence(resume)
 
@@ -223,12 +211,7 @@ def build_plan(resume, skills_path, req_path, resp_path, nice_to_have_path,
             "cap": cap,
             "resume": source_label,
             "target_role": target_role or (resume.get("meta") or {}).get("target_role"),
-            "artifacts": {
-                "skills": os.path.abspath(skills_path),
-                "requirements": os.path.abspath(req_path),
-                "responsibilities": os.path.abspath(resp_path),
-                "nice_to_have": os.path.abspath(nice_to_have_path),
-            },
+            "niche": niche or {},
         },
         "coverage": {
             "skills_pct_weighted": weighted_coverage(skills_cov, skills_gap),

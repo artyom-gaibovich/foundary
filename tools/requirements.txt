@@ -1,3 +1,8 @@
-# Зависимости Python-бэкенда перенесённых команд cv-system (слой tools/store и ядра).
+# Зависимости Python-бэкенда команд (слой tools/store и ядра).
 # Установка в venv проекта: python3 -m venv .venv && .venv/bin/pip install -r tools/requirements.txt
 clickhouse-connect>=0.8
+# Лемматизация русских токенов в частотном анализе ниши (tools/adapt/frequency.py).
+pymorphy3
+# Живая публикация резюме на hh в браузере (tools/publish: hh_client.py, login.py, live.py).
+# Нужен реальный браузер — hh закрыт антиботом. После установки: `./.venv/bin/playwright install chromium`.
+playwright>=1.41.0

@@ -1,5 +1,6 @@
 .env
 .venv/
+secrets/
 __pycache__/
 .ssh/
 .claude-accounts/

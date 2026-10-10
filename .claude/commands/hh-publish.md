@@ -1,14 +1,14 @@
 ---
-description: Собрать план публикации резюме на hh (из resume) и записать в analysis.publication; живая отправка — отдельный шаг
-argument-hint: <version_label> [--photo-id <id>] [--publish]
+description: Опубликовать резюме на hh из resume.* — сборка плана (dry-run) и живой прогон в браузере (--apply), результат в analysis.publication
+argument-hint: <version_label> [--photo-id <id>] [--apply] [--publish] [--resume-hash <hash>]
 ---
 
 # Команда: публикация резюме на hh
 
-Точка входа для публикации канонического резюме на hh. Реализует UC-004. Перенесена из cv-system
-и переведена на хранилище foundary: резюме — из `resume.*`, план и покрытие — в `analysis.publication`
-(вместо `output/publish/`). Детерминированная сборка плана выполняется здесь (dry-run); живая отправка
-в браузере (Playwright + сессия hh) — отдельный шаг, в перенос не входит.
+Точка входа для публикации канонического резюме на hh.ru. Реализует UC-004. Резюме читается из
+домена `resume.*`, прогон и покрытие пишутся в `analysis.publication` (+ `publication_step`).
+Поведение управляется флагами: без `--apply` — детерминированная сборка плана (dry-run); с `--apply` —
+живой прогон в браузере (Playwright) под сессией hh.
 
 ---
 
@@ -16,21 +16,27 @@ argument-hint: <version_label> [--photo-id <id>] [--publish]
 
 - [Что делает](#что-делает)
 - [Аргументы](#аргументы)
+- [Предпосылки](#предпосылки)
 - [Действия](#действия)
 - [Результат в БД](#результат-в-бд)
-- [Ограничение: живая публикация](#ограничение-живая-публикация)
+- [Безопасность](#безопасность)
 - [Версионирование](#версионирование)
 
 ---
 
 ## Что делает
 
-Берёт версию резюме и детерминированно собирает план публикации: для создания с нуля — экраны
-мастера hh (`create` → `common` → `educations` → `keyskills` → `skill_levels` → `experience` →
+Берёт версию резюме и собирает план публикации: для создания с нуля — экраны мастера hh
+(`create` → `common` → `educations` → `keyskills` → `skill_levels` → `experience` →
 `about`/`jobinfo` → `photo`/`visibility`); для правки существующего резюме (`--resume-hash`) — блоки
 точечной правки (`about`, `jobinfo`, `photo`, `visibility`). Проверяет покрытие (`title`, `keySkills`,
 `experience`, `about`, `photo`), чтобы не публиковать резюме кусками. Значения не выдумываются: нет
 поля в резюме — поле hh не заполняется.
+
+При `--apply` тот же план выполняется вживую через браузерный контекст под сессией hh: резолвятся
+справочники (профессиональная роль, работодатели), создаётся резюме (хеш берётся из ответа `create`),
+проставляются уровни навыков, опыт профиля сливается без затирания чужих резюме, и — при `--publish`
+и полном покрытии — выставляется видимость «всем работодателям».
 
 ---
 
@@ -38,44 +44,70 @@ argument-hint: <version_label> [--photo-id <id>] [--publish]
 
 Вход: `$ARGUMENTS` —
 
-1. `version_label` резюме (`resume.resume.version_label`) — обязателен;
-2. `--photo-id <id>` — id уже загруженного фото (обязательно для полной публикации);
-3. `--publish` — заложить в план выставление видимости «всем работодателям»;
-4. `--resume-hash <hash>` — режим правки существующего резюме hh (без него — создание с нуля).
+1. `version_label` резюме (`resume.resume.version_label`) — обязателен; `--candidate`/`--variant` —
+   уточнители, если одной метке соответствует несколько строк;
+2. `--photo-id <id>` — id уже загруженного в аккаунт фото (обязателен для видимого резюме); также
+   берётся из env `HH_PHOTO_ID`;
+3. `--apply` — живой прогон в браузере (без него — dry-run, запросы не отправляются);
+4. `--publish` — выставить видимость «всем работодателям» (необратимо, только при полном покрытии);
+5. `--resume-hash <hash>` — режим правки существующего резюме hh (без него — создание с нуля);
+6. `--no-headless` — показать окно браузера при живом прогоне.
+
+---
+
+## Предпосылки
+
+- venv бэкенда: `make backend-venv` (ставит зависимости из `tools/requirements.txt`).
+- Для `--apply` — браузер Playwright: `./.venv/bin/playwright install chromium` (разово).
+- Для `--apply` — сессия hh: `make hh-login` (ручной вход в окне браузера → `secrets/hh_session.json`).
+  Войти нужно **до конца** (телефон/код): hh ставит `hhtoken` и анониму, поэтому вход считается
+  завершённым только когда роль становится «соискатель» (`hhrole=applicant`). С анонимной сессией hh
+  ответит «Anonymous user is not of applicant type», и живой прогон прервётся с подсказкой перелогиниться.
 
 ---
 
 ## Действия
 
-1. Убедиться, что есть venv: `make backend-venv`.
-2. Собрать план (dry-run): `make hh-publish VERSION=<version_label>
-   PUBLISH_ARGS='--photo-id <id> --publish'`. Обёртка над `tools/publish/run_publish.py`: читает
-   резюме из `resume.*`, маппит канон → тела запросов hh (`tools/publish/mapping.py`) и пишет план
-   в `analysis.publication` (+ `publication_step`). Справочники hh не разрешаются, запросы не шлются.
-3. Показать покрытие и шаги плана; при неполном покрытии — дополнить резюме и пересобрать.
-4. Живая отправка (создание/правка в браузере) — отдельный шаг с сессией hh (см. ограничение ниже).
+1. **Сборка плана (dry-run).** Прогнать без отправки, показать шаги и строку покрытия:
 
-Файлы `output/publish/` не используются: выход — строки в `analysis.publication`.
+   ```bash
+   make hh-publish VERSION=<version_label> PUBLISH_ARGS='--photo-id <id>'
+   ```
+
+2. **Проверить покрытие** (`title/keySkills/experience/about/photo` = ✓) и показать соискателю.
+   При неполном покрытии — дополнить резюме и пересобрать.
+3. **Живой прогон по подтверждению.** Создать и опубликовать вживую:
+
+   ```bash
+   make hh-publish VERSION=<version_label> PUBLISH_ARGS='--photo-id <id> --apply --publish'
+   ```
+
+4. **Отчитаться по факту, а не по HTTP-коду.** Показать `resume_state` из прогона (`status`,
+   `percent`, `hasPublicVisibility`, `canPublishOrUpdate`) и статусы шагов из
+   `analysis.publication_step`; прямо сказать, стало ли резюме публичным.
+5. **Если сессия протухла** — обновить логин `make hh-login` и повторить `--apply`.
 
 ---
 
 ## Результат в БД
 
 - `analysis.publication` — прогон: `run_mode` (dry-run/live), `kind` (create/update), `visibility`,
-  `hh_resume_hash`, `photo_id`, `coverage_json` (покрытие экранов);
-- `analysis.publication_step` — шаги плана по экранам (`step`, `host`, `path`, `body_json`; `status`/
-  `detail` заполняются при живом прогоне).
+  `hh_resume_hash` (хеш созданного/правленого резюме), `photo_id`, `coverage_json` (покрытие экранов);
+- `analysis.publication_step` — шаги плана по экранам (`step`, `host`, `path`, `body_json`); при живом
+  прогоне заполняются `status` (ok/error/skipped) и `detail` (ошибка hh или хеш резюме).
 
-Связь с резюме — по `resume_version`/`candidate_slug`.
+Связь с резюме — по `resume_version`/`candidate_slug`. Файлы на диск не пишутся — выход только в БД.
 
 ---
 
-## Ограничение: живая публикация
+## Безопасность
 
-Отправка плана в hh идёт через браузер (Playwright) под сессией пользователя hh — это необратимое
-внешнее действие и в детерминированный перенос не входит. Текущая команда собирает и сохраняет
-**план** (dry-run); живой прогон (`create`/`partial-edit`, проставление уровней навыков, слияние
-опыта профиля, активация видимости) выполняется отдельным инструментом с учётными данными hh.
+> **Внимание:** видимость резюме работодателям (`--publish`) — необратимое внешнее действие. Только
+> после dry-run и явного подтверждения; никогда автоматически или из общего «делай как нужно».
+
+> **Важно:** файл сессии hh — секрет (`secrets/hh_session.json`); значения не печатать и не писать
+> в артефакты. Гейт покрытия: неполное резюме не публикуется кусками — при неполном покрытии видимость
+> не выставляется, даже если передан `--publish`.
 
 ---
 
@@ -83,4 +115,6 @@ argument-hint: <version_label> [--photo-id <id>] [--publish]
 
 | Версия | Дата | Задача | Агент | Модель | Описание изменений |
 |--------|------|--------|-------|--------|--------------------|
-| 1.0.0 | 2026-10-03 | Задача 001: перенос команд cv-system под ClickHouse | Claude Code | Claude Opus 4.8 | Начальное создание в foundary: резюме — из `resume.*`, план и покрытие — в `analysis.publication` (+ `publication_step`) вместо `output/publish/`; перенесена детерминированная офлайн-часть (`tools/publish/mapping.py` + `tools/publish/plan.py`, слой `store/publication_repo.py`, оркестратор `run_publish.py`, цель `make hh-publish`), dry-run. Живая отправка через Playwright (`hh_client`, резолв справочников, execute_create/apply) в перенос не входит — отдельный шаг с сессией hh |
+| 1.0.0 | 2026-10-03 | Задача 001: перенос команд под ClickHouse | Claude Code | Claude Opus 4.8 | Начальное создание в foundary: резюме — из `resume.*`, план и покрытие — в `analysis.publication` (+ `publication_step`); перенесена детерминированная офлайн-часть (`mapping.py` + `plan.py`, слой `publication_repo.py`, оркестратор `run_publish.py`, цель `make hh-publish`), dry-run |
+| 1.1.0 | 2026-10-06 | Запрос пользователя: вернуть живую публикацию и логин | Claude Code | Claude Opus 4.8 | Добавлен живой прогон: `tools/publish/hh_client.py` (Playwright-клиент API резюме hh), `tools/publish/live.py` (резолв справочников + `execute_create`/`apply_plan`/`resume_state`), скрипт входа `tools/publish/login.py` и цель `make hh-login`. Оркестратор `run_publish.py` получил `--apply`/`--no-headless`/`--session` и env `HH_PHOTO_ID`; `publication_repo` пишет `status`/`detail` шагов и `hh_resume_hash` живого прогона. В `tools/requirements.txt` добавлен `playwright`. Команда переписана: добавлены разделы «Предпосылки» и «Безопасность», шаги dry-run → покрытие → живой прогон → отчёт по `resume_state` → обновление логина. Из команды и модулей `tools/publish` удалены упоминания прежнего репозитория-источника |
+| 1.1.1 | 2026-10-06 | Запрос пользователя: живой прогон падал на create | Claude Code | Claude Opus 4.8 | Исправлена анонимная сессия: hh ставит `hhtoken` и анониму, из-за чего `login.py` по одному токену сохранял незавершённый вход и hh отвечал «Anonymous user is not of applicant type» на `create`. Критерий входа в `login.py` переведён с наличия `hhtoken` на `hhrole != anonymous` (соискатель); `hh_client.py` проверяет `hhrole` на входе и прерывается с понятной подсказкой перелогиниться вместо «create не вернул hash». В «Предпосылки» добавлено требование войти до конца (роль соискателя) |

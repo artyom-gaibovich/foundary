@@ -1,6 +1,6 @@
 .PHONY: help init init-host init-env init-dirs init-gitignore init-ssh-key init-ssh-config \
-	openspec-init db-up db-apply db-down db-reset db-psql backend-venv review resume-parse \
-	adapt-plan adapt-plan-point adapt-save adapt-diff reject-analysis cover-letter hh-publish
+	openspec-init db-up db-apply db-down db-reset db-psql backend-venv review resume-parse resume-md \
+	adapt-plan adapt-plan-point adapt-save adapt-diff reject-analysis cover-letter hh-publish hh-login
 
 # Инфраструктура данных проекта описана в docker-compose.yaml (он подключает файл
 # окружения агента через include). Все цели БД ходят через него явным -f, чтобы не
@@ -192,17 +192,28 @@ resume-parse: ## Разбор резюме в resume.* (JSON=<canonical.json>)
 	@set -a; . ./.env; set +a; \
 		./.venv/bin/python tools/resume/run_parse.py "$(JSON)" $(PARSE_ARGS)
 
+# Выгрузка резюме из resume.* в Markdown-файл: ID= — числовой resume.resume.id либо
+# version_label. Имя файла начинается с UTC-таймстемпа, поэтому выгрузки сортируются по времени.
+# Каталог — OUT_DIR (по умолчанию out/resumes); уточнители неоднозначной версии — в MD_ARGS.
+resume-md: ## Выгрузка резюме в Markdown (ID=<id|version_label> [OUT_DIR=] [MD_ARGS=])
+	@test -n "$(ID)" || { echo "нужен ID=<resume.resume.id или version_label>"; exit 2; }
+	@set -a; . ./.env; set +a; \
+		./.venv/bin/python tools/resume/render_md.py "$(ID)" \
+			$(if $(OUT_DIR),--out-dir "$(OUT_DIR)") $(MD_ARGS)
+
 # Куда adapt-plan кладёт рабочий план-файл (переопределяется OUT=... при вызове).
 OUT ?= /tmp/adapt_plan.json
 
-# Шаг adapt-plan: строит план нишевой адаптации из resume.* (VERSION) и частотки Prospector
-# (ARTIFACTS + PREFIX) в рабочий файл OUT для применения агентом. В БД не пишет.
-adapt-plan: ## План адаптации в файл (VERSION= ARTIFACTS= PREFIX= [OUT=] [ADAPT_ARGS=])
+# Шаг adapt-plan: строит план нишевой адаптации из resume.* (VERSION) и частотки ниши прямым
+# SQL по hh.* (фильтр SEARCH_QUERY, источники SOURCES) в рабочий файл OUT. В БД не пишет.
+# Прочие фильтры частотки (--experience, --min-df, --min-token-len, --extract-prompt-id) — в ADAPT_ARGS.
+adapt-plan: ## План адаптации из hh.* (VERSION= [SEARCH_QUERY=] [SOURCES=] [OUT=] [ADAPT_ARGS=])
 	@test -n "$(VERSION)" || { echo "нужен VERSION=<version_label>"; exit 2; }
-	@test -n "$(ARTIFACTS)" && test -n "$(PREFIX)" || { echo "нужны ARTIFACTS=<dir> и PREFIX=<ts_slug>"; exit 2; }
 	@set -a; . ./.env; set +a; \
 		./.venv/bin/python tools/adapt/run_plan.py "$(VERSION)" \
-			--artifacts-dir "$(ARTIFACTS)" --prefix "$(PREFIX)" --out "$(OUT)" $(ADAPT_ARGS)
+			$(if $(SEARCH_QUERY),--search-query "$(SEARCH_QUERY)") \
+			$(if $(SOURCES),--sources $(SOURCES)) \
+			--out "$(OUT)" $(ADAPT_ARGS)
 
 # Шаг adapt-plan-point: план точечной адаптации из resume.* (VERSION) и вакансии hh.* (VACANCY)
 # в рабочий файл OUT. В БД не пишет — артефакт сохраняет adapt-save с result_version.
@@ -244,9 +255,15 @@ cover-letter: ## Сохранить письмо в analysis.cover_letter (VERSI
 		./.venv/bin/python tools/cover/run_cover.py "$(VERSION)" --md "$(MD)" \
 			$(if $(TXT),--txt "$(TXT)") $(if $(VACANCY),--vacancy "$(VACANCY)") $(COVER_ARGS)
 
-# hh-publish: детерминированная сборка плана публикации резюме (VERSION) на hh в analysis.publication
-# (dry-run). Живая отправка в браузере — отдельный шаг. Доп. флаги — PUBLISH_ARGS (--photo-id/--publish).
-hh-publish: ## Сборка плана публикации в analysis.publication (VERSION= [PUBLISH_ARGS=])
+# hh-publish: публикация резюме (VERSION) на hh в analysis.publication. Без флагов — dry-run (сборка
+# плана). Живой прогон в браузере — PUBLISH_ARGS='--apply --publish --photo-id <id>' (нужна сессия hh).
+hh-publish: ## Публикация резюме в analysis.publication (VERSION= [PUBLISH_ARGS=])
 	@test -n "$(VERSION)" || { echo "нужен VERSION=<version_label>"; exit 2; }
 	@set -a; . ./.env; set +a; \
 		./.venv/bin/python tools/publish/run_publish.py "$(VERSION)" $(PUBLISH_ARGS)
+
+# hh-login: интерактивный вход на hh.ru в окне браузера → сессия secrets/hh_session.json.
+# Нужен для живого прогона hh-publish --apply: запросы к hh идут под cookie-сессией.
+hh-login: ## Интерактивный вход на hh.ru (сессия secrets/hh_session.json)
+	@set -a; . ./.env 2>/dev/null; set +a; \
+		./.venv/bin/python tools/publish/login.py
