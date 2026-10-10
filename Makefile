@@ -1,6 +1,7 @@
 .PHONY: help init init-host init-env init-dirs init-gitignore init-ssh-key init-ssh-config \
 	openspec-init db-up db-apply db-down db-reset db-psql backend-venv review resume-parse resume-md \
-	adapt-plan adapt-plan-point adapt-save adapt-diff reject-analysis cover-letter hh-publish hh-login
+	adapt-plan adapt-plan-point adapt-save adapt-diff reject-analysis cover-letter hh-publish hh-login \
+	rules-show
 
 # Инфраструктура данных проекта описана в docker-compose.yaml (он подключает файл
 # окружения агента через include). Все цели БД ходят через него явным -f, чтобы не
@@ -176,6 +177,15 @@ backend-venv: ## Создать/обновить venv бэкенда (tools/requ
 	@test -d .venv || python3 -m venv .venv
 	@./.venv/bin/pip install --quiet --disable-pip-version-check -r tools/requirements.txt
 	@echo "venv готов: .venv"
+
+# rules-show: выгружает читаемый набор правил из rules.* как вход LLM-части адаптации/валидации.
+# CATS — категории (по умолчанию KW CR EV PLAT); ROLE/SENIORITY — пак роли (иначе _general).
+rules-show: ## Правила из rules.* для адаптации (CATS='KW CR EV PLAT' [ROLE=] [SENIORITY=])
+	@set -a; . ./.env; set +a; \
+		./.venv/bin/python tools/rules/show.py \
+			$(if $(CATS),--categories $(CATS)) \
+			$(if $(ROLE),--role "$(ROLE)") \
+			$(if $(SENIORITY),--seniority "$(SENIORITY)")
 
 # Валидация резюме из БД: читает каноническое резюме из resume.* по VERSION, пишет результат
 # в analysis.resume_review (+дети). Учётные данные ClickHouse берутся из .env. Уточнители
