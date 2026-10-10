@@ -33,7 +33,11 @@ def main(argv=None):
     ap.add_argument("--mode", choices=["niche", "point"], default="niche", help="Режим адаптации.")
     ap.add_argument("--result-version", help="Версия резюме, порождённая адаптацией (resume.resume.version_label).")
     ap.add_argument("--source-ref", help="Источник спроса: префикс частотки (niche) или vacancy_id/csv (point).")
+    ap.add_argument("--rules", default="",
+                    help="Коды применённых правил rules.rule через запятую (напр. 'KW-002,CR-006,PLAT-005').")
     args = ap.parse_args(argv)
+
+    applied_rules = [code.strip() for code in args.rules.split(",") if code.strip()]
 
     try:
         with open(args.plan_json, encoding="utf-8") as fh:
@@ -49,6 +53,7 @@ def main(argv=None):
     plan_id = adapt_repo.save_adapt_plan(
         client, plan, args.resume_version, args.candidate, args.mode,
         result_version=args.result_version, source_ref=args.source_ref,
+        applied_rules=applied_rules,
     )
 
     cov = plan["coverage"]
@@ -56,6 +61,7 @@ def main(argv=None):
     print(f"План адаптации записан: analysis.adapt_plan id={plan_id} (mode={args.mode})")
     print(f"Исходная версия: {args.resume_version} → результат: {args.result_version or '—'}")
     print(f"Покрытие навыков: {skills_pct}% | канал 2: {cov['channel2_covered']} | gap: {cov['gap_total']}")
+    print(f"Применённые правила: {', '.join(applied_rules) if applied_rules else '—'}")
     return 0
 
 

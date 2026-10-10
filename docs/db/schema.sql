@@ -604,6 +604,17 @@ CREATE TABLE IF NOT EXISTS analysis.adapt_gap
 ENGINE = MergeTree ORDER BY (plan_id, position)
 COMMENT 'Разрыв плана адаптации: незакрытые термины спроса (gap[])';
 
+-- adapt_plan_rule: применённые при адаптации правила (какие коды rules.rule сработали)
+CREATE TABLE IF NOT EXISTS analysis.adapt_plan_rule
+(
+    plan_id     UInt64 COMMENT 'Ссылка на план адаптации (analysis.adapt_plan.id)',
+    rule_id     String COMMENT 'Код применённого правила (rules.rule.id, напр. CR-006)',
+    category_id String COMMENT 'Категория правила (rules.category.id / rules.rule.category_id, напр. CR)',
+    position    Int32  COMMENT 'Порядок правила в списке применённых'
+)
+ENGINE = MergeTree ORDER BY (plan_id, position)
+COMMENT 'Применённые при адаптации правила: какие коды rules.rule сработали в прогоне (заполняется шагом adapt-save)';
+
 -- -----------------------------------------------------------------------------
 -- analysis.reject_analysis — разбор отказа (UC-003, команда reject-analysis)
 -- -----------------------------------------------------------------------------
@@ -740,3 +751,4 @@ COMMENT 'Шаги плана публикации на hh по экранам (p
 -- 2026-10-03 | Artyom Gaibovich | created database analysis for cv-system use-case artifacts over resume/hh: resume_review (+review_achievement, review_finding, review_cross_job_pair, review_duplicate_skill_group), adapt_plan (+adapt_term, adapt_gap), reject_analysis (+reject_hypothesis, reject_gap, reject_signal), cover_letter, publication (+publication_step); append-only MergeTree, UInt64 ids via max(id)+1, logical links to resume.resume.version_label / resume.candidate.slug / hh.vacancies.vacancy_id in COMMENT; adapt_plan.result_version points back to the resume version produced by adaptation (adapted resume lives in resume domain, not here)
 -- 2026-10-03 | Artyom Gaibovich | analysis.adapt_plan/adapt_term/adapt_gap extended to carry both adaptation modes: added adapt_plan.fidelity and adapt_plan.overall_pct (point mode), adapt_gap.channel (point); adapt_term.df_pct and adapt_gap.df_pct relaxed to Nullable (point has no df_pct — priority comes from vacancy field, stored in source)
 -- 2026-10-03 | Artyom Gaibovich | analysis.reject_gap.df_pct relaxed to Nullable: rejection analysis matches resume vs a single vacancy (point), so gap terms carry a vacancy field in source, not df_pct
+-- 2026-10-10 | Artyom Gaibovich | created table analysis.adapt_plan_rule (plan_id, rule_id, category_id, position) to record which rules.rule codes were actually applied during adaptation; filled by adapt-save step

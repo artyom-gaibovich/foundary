@@ -96,7 +96,9 @@ df/df_pct), насыщает резюме частотными навыками 
 7. Сохранить новую версию: `make resume-parse JSON=/tmp/adapted.json PARSE_ARGS='--variant <v>'` —
    запомнить напечатанный `version_label` (это `result_version`).
 8. Записать план в БД: `make adapt-save PLAN=/tmp/adapt_plan.json BASE=<base> CANDIDATE=<slug>
-   RESULT=<version_label из шага 7> SAVE_ARGS='--mode niche --source-ref <prefix>'`.
+   RESULT=<version_label из шага 7> SAVE_ARGS='--mode niche --source-ref <prefix> --rules
+   "<коды сработавших правил>"'`. В `--rules` передать через запятую коды правил, реально
+   применённых на шагах 5–6 (напр. `KW-002,CR-006,PLAT-005`) — они лягут в `analysis.adapt_plan_rule`.
 9. Показать покрытие ниши, gap-ключи, применённые правила (коды `KW`/`CR`/`PLAT`/`EV`) и новую
    версию; провести ревью с пользователем.
 
@@ -134,8 +136,9 @@ make rules-show CATS='KW CR EV PLAT' ROLE=<target_role> SENIORITY=<seniority>
 ## Результат в БД
 
 - `resume.*` — новая версия резюме (адаптированный документ), её `version_label` = `result_version`;
-- `analysis.adapt_plan` (+ `adapt_term` каналов 1/2, `adapt_gap`) — план адаптации; `result_version`
-  связывает план с порождённой версией резюме. Сам адаптированный документ в `analysis` не дублируется.
+- `analysis.adapt_plan` (+ `adapt_term` каналов 1/2, `adapt_gap`, `adapt_plan_rule`) — план адаптации;
+  `result_version` связывает план с порождённой версией резюме, `adapt_plan_rule` фиксирует коды
+  применённых правил `rules.*`. Сам адаптированный документ в `analysis` не дублируется.
 
 ---
 
@@ -146,3 +149,4 @@ make rules-show CATS='KW CR EV PLAT' ROLE=<target_role> SENIORITY=<seniority>
 | 1.0.0 | 2026-10-03 | Задача 001: перенос команд cv-system под ClickHouse | Claude Code | Claude Opus 4.8 | Начальное создание в foundary: вход — версия из `resume.*`, выходы — новая версия в `resume.*` (через `resume-parse`/`save_resume_canonical`) и план в `analysis.adapt_plan` (+дети) вместо файлов `output/adapt/`; детерминированное ядро `tools/adapt/plan.py`, шаги `make adapt-plan` (рабочий план-файл) и `make adapt-save` (запись артефакта с `result_version`); порт сверен с эталонным Plan (покрытие совпадает) |
 | 1.1.0 | 2026-10-06 | Запрос пользователя: убрать зависимость от CSV Prospector, собирать частотку SQL по общей БД | Claude Code | Claude Opus 4.8 | Вход частотки переведён с внешних CSV Prospector (`--artifacts-dir`/`--prefix`) на прямой SQL по `hh.*`: добавлены `tools/store/frequency_repo.py` (выборка текстов разбора и тегов `key_skills` под фильтром `search_query`/`experience`, SQL повторяет DAG `word_frequency`) и `tools/adapt/frequency.py` (лемматизация pymorphy3 + df/df_pct/tf, строки в форме `words.csv`/`skills.csv`). `plan.build_plan` принимает готовые строки спроса вместо путей к CSV; удалены `resolve_artifacts`/`read_csv_rows`; `meta.artifacts` заменён на `meta.niche` (фильтры запроса). Аргументы команды переведены на формы DAG (`--search-query`, `--experience`, `--min-df`, `--min-token-len`, `--sources`, `--extract-prompt-id`); цель `make adapt-plan` пересобрана (`SEARCH_QUERY`/`SOURCES`, прочие фильтры через `ADAPT_ARGS`); в `tools/requirements.txt` добавлен `pymorphy3` |
 | 1.2.0 | 2026-10-10 | FNDR-003: перевести адаптацию на правила из `rules.*` | Claude Code | Claude Opus 4.8 | Процесс адаптации переведён на оперирование правилами из БД как в эталоне cv-system `resume-adapt-niche`. Добавлен шаг загрузки правил `make rules-show CATS='KW CR EV PLAT' ROLE= SENIORITY=` (ридер `tools/store/rules_repo.py`, рендерер `tools/rules/show.py`): выгружает формулировки `KW`/`CR`/`EV`/`PLAT` и пак роли (стек/архетипы/красные флаги/специфика/примеры «О себе») из `rules.rule`/`rules.role_pack*` с падением на `_general`. «Действия» пересобраны: отбор и размещение ключей привязаны к `KW` (каналы 1/2, кэп, канон), достоверность — к `EV` (evidence-гейт, неизменность фактов), правдоподобие — к `CR` и `PLAT` (дубли, пафос, глаголы, механизм достижения, лимит навыков, автофильтр hh) и к паку роли; валидационный гейт назван по `FX`. Добавлен раздел «Правила» с картой «категория → шаг». Формулировки правил берутся из свежего `make rules-show`, источник истины — БД |
+| 1.2.1 | 2026-10-10 | FNDR-003: фиксировать применённые правила в артефакте | Claude Code | Claude Opus 4.8 | Шаг `adapt-save` дополнен передачей `--rules '<коды>'`: реально сработавшие на шагах 5–6 коды правил пишутся в новую дочернюю таблицу `analysis.adapt_plan_rule` (`tools/store/adapt_repo.py`, `tools/adapt/run_save.py`). В «Результат в БД» добавлена `adapt_plan_rule`. Миграция `Version20261010140308_create_analysis_adapt_plan_rule.sql` заведена через `db-schema-keeper` |

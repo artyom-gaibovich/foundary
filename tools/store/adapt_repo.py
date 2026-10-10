@@ -38,12 +38,19 @@ def fetch_plan_terms(client, plan_id):
     }
 
 
+def _category_of(rule_id):
+    """Категория правила из кода {CODE}-NNN (CR-006 → CR). Формат гарантирован TERM-008."""
+    return rule_id.split("-", 1)[0] if "-" in rule_id else rule_id
+
+
 def save_adapt_plan(client, plan, resume_version, candidate_slug, mode,
-                    result_version=None, source_ref=None):
-    """План (plan.build_plan) → строки analysis.adapt_plan (+ adapt_term, adapt_gap).
+                    result_version=None, source_ref=None, applied_rules=None):
+    """План (plan.build_plan) → строки analysis.adapt_plan (+ adapt_term, adapt_gap, adapt_plan_rule).
 
     mode — 'niche' | 'point'. result_version — версия резюме, порождённая адаптацией
-    (resume.resume.version_label), если уже сохранена. Возвращает plan_id.
+    (resume.resume.version_label), если уже сохранена. applied_rules — коды правил rules.rule,
+    реально применённых агентом в прогоне (напр. ['KW-002', 'CR-006']); категория выводится из
+    префикса кода. Возвращает plan_id.
     """
     plan_id = next_id(client, "analysis.adapt_plan")
     meta = plan["meta"]
@@ -89,6 +96,20 @@ def save_adapt_plan(client, plan, resume_version, candidate_slug, mode,
         client.insert(
             "analysis.adapt_gap", gap_rows,
             column_names=["plan_id", "term", "df_pct", "source", "channel", "position"],
+        )
+
+    # Дедуп кодов с сохранением порядка применения: один код — одна строка.
+    seen, rule_rows = set(), []
+    for rule_id in applied_rules or []:
+        code = (rule_id or "").strip()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        rule_rows.append([plan_id, code, _category_of(code), len(rule_rows)])
+    if rule_rows:
+        client.insert(
+            "analysis.adapt_plan_rule", rule_rows,
+            column_names=["plan_id", "rule_id", "category_id", "position"],
         )
 
     return plan_id

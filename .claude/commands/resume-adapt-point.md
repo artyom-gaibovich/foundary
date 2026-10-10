@@ -80,7 +80,9 @@ UC-002. Перенесена из cv-system и переведена на хра�
 7. Сохранить новую версию: `make resume-parse JSON=/tmp/adapted.json PARSE_ARGS='--variant <v>'` —
    запомнить `version_label` (это `result_version`).
 8. Записать план в БД: `make adapt-save PLAN=/tmp/adapt_point.json BASE=<base> CANDIDATE=<slug>
-   RESULT=<version_label из шага 7> SAVE_ARGS='--mode point --source-ref <vacancy_id>'`.
+   RESULT=<version_label из шага 7> SAVE_ARGS='--mode point --source-ref <vacancy_id> --rules
+   "<коды сработавших правил>"'`. В `--rules` передать через запятую коды правил, применённых на
+   шагах 5–6 (напр. `KW-002,CR-006,PLAT-005`) — они лягут в `analysis.adapt_plan_rule`.
 9. Показать покрытие требований вакансии, gap-ключи (и кандидатов на добор / инжектированное),
    применённые правила (`KW`/`CR`/`PLAT`/`EV`) и новую версию; провести ревью с пользователем.
 
@@ -116,8 +118,8 @@ rules-show`, источник истины — БД.
 
 - `resume.*` — новая версия резюме, её `version_label` = `result_version`;
 - `analysis.adapt_plan` (mode=point) с `fidelity`, `overall_pct` и `source_ref`=`vacancy_id`
-  (+ `adapt_term` каналов 1/2 с полем вакансии в `source`, `adapt_gap` с `channel`). `result_version`
-  связывает план с порождённой версией резюме.
+  (+ `adapt_term` каналов 1/2 с полем вакансии в `source`, `adapt_gap` с `channel`, `adapt_plan_rule`
+  с кодами применённых правил `rules.*`). `result_version` связывает план с порождённой версией резюме.
 
 ---
 
@@ -127,3 +129,4 @@ rules-show`, источник истины — БД.
 |--------|------|--------|-------|--------|--------------------|
 | 1.0.0 | 2026-10-03 | Задача 001: перенос команд cv-system под ClickHouse | Claude Code | Claude Opus 4.8 | Начальное создание в foundary: спрос вакансии переведён с CSV Prospector на чтение из `hh.*` (`hh.vacancies` + `hh.vacancy_extractions`) по `vacancy_id`; выходы — новая версия в `resume.*` и план в `analysis.adapt_plan` (mode=point) вместо `output/adapt/PlanPoint*`; ядро `tools/adapt/plan_point.py`, слой `store/vacancy_repo.py`, шаги `make adapt-plan-point` и `make adapt-save --mode point`; таблицы `adapt_*` расширены под оба режима (fidelity, overall_pct, channel, df_pct Nullable) |
 | 1.1.0 | 2026-10-10 | FNDR-003: перевести адаптацию на правила из `rules.*` | Claude Code | Claude Opus 4.8 | Точечный режим приведён к паритету с нишевым по оперированию правилами БД. Добавлен шаг загрузки правил `make rules-show CATS='KW CR EV PLAT' ROLE= SENIORITY=` и раздел «Правила» с картой «категория → шаг» и осью политики достоверности как модулятором строгости `EV` (`honest`/`augment` — `EV-003` в силе, `overreach` — ослаблен при неизменности фактов `EV-002`). «Действия» пересобраны: отбор/размещение ключей привязаны к `KW` (каналы 1/2, кэп, канон, обязательный `nice_to_have`), достоверность — к `EV` по политике, правдоподобие — к `CR`/`PLAT` и паку роли; гейт назван по `FX`. Профиль плотности зафиксирован как регулятор строгости `CR` |
+| 1.1.1 | 2026-10-10 | FNDR-003: фиксировать применённые правила в артефакте | Claude Code | Claude Opus 4.8 | Шаг `adapt-save` дополнен передачей `--rules '<коды>'`: сработавшие на шагах 5–6 коды правил пишутся в дочернюю таблицу `analysis.adapt_plan_rule`. В «Результат в БД» добавлена `adapt_plan_rule`. Общая с нишевым режимом миграция `Version20261010140308_create_analysis_adapt_plan_rule.sql` |
