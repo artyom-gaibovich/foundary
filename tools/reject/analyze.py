@@ -252,14 +252,23 @@ def seed_hypotheses(plan, rej, resume):
 
 
 def build_report(resume, vacancy, rejection_text="", review=None, profile="balance",
-                 cap=30, source_label="", rejection_source="inline/none"):
-    """Каноническое резюме + спрос вакансии + текст отказа → отчёт с гипотезами причины."""
+                 cap=30, source_label="", rejection_source="inline/none", rj_rule_ids=None):
+    """Каноническое резюме + спрос вакансии + текст отказа → отчёт с гипотезами причины.
+
+    rj_rule_ids — коды правил категории RJ, прочитанные из rules.rule (store.rules_repo);
+    ложатся в meta.rules, фиксируя реально задействованный набор правил вместо литерала.
+    """
     plan = build_point_plan(resume, vacancy, profile=profile, fidelity="honest", cap=cap)
     if review:
         plan["_review"] = review
 
     rej = classify_rejection(rejection_text)
     hyps = seed_hypotheses(plan, rej, resume)
+
+    rj_codes = ", ".join(rj_rule_ids) if rj_rule_ids else "RJ"
+    rules_note = f"{rj_codes} (из rules.rule)"
+    if review:
+        rules_note += "; сигнал глубины FX/CR — через analysis.resume_review"
 
     m = plan["meta"]
     return {
@@ -271,7 +280,7 @@ def build_report(resume, vacancy, rejection_text="", review=None, profile="balan
             "review": "analysis.resume_review" if review else None,
             "target_role": m.get("target_role"),
             "vacancy": m.get("vacancy"),
-            "rules": "RJ (rules.rule) + FX/CR через review",
+            "rules": rules_note,
         },
         "rejection": {
             "class": rej["class"],

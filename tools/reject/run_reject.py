@@ -20,9 +20,9 @@ TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 
-from store import resume_repo, vacancy_repo, reject_repo, review_repo   # noqa: E402
-from store.client import get_client                                     # noqa: E402
-import analyze                                                          # noqa: E402
+from store import resume_repo, vacancy_repo, reject_repo, review_repo, rules_repo   # noqa: E402
+from store.client import get_client                                                 # noqa: E402
+import analyze                                                                      # noqa: E402
 
 
 def main(argv=None):
@@ -58,11 +58,13 @@ def main(argv=None):
         print(f"Ошибка: {error}", file=sys.stderr)
         return 2
     review = None if args.no_review else review_repo.fetch_latest_review(client, args.resume_version)
+    rj_rule_ids = rules_repo.fetch_rule_ids(client, "RJ")
 
     try:
         report = analyze.build_report(resume, vacancy, rejection_text=rejection_text, review=review,
                                       profile=args.profile, cap=args.cap,
-                                      source_label=args.resume_version, rejection_source=rejection_source)
+                                      source_label=args.resume_version, rejection_source=rejection_source,
+                                      rj_rule_ids=rj_rule_ids)
     except ValueError as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return 1
