@@ -2,13 +2,17 @@
 # -*- coding: utf-8 -*-
 """Оркестратор команды reject-analysis под ClickHouse.
 
-Вход — версия резюме из resume.*, вакансия из hh.* (по vacancy_id) и текст отказа (строкой или
-файлом). Опционально берётся последний прогон валидации из analysis.resume_review (сигнал глубины
-RJ-007). Выход — разбор в analysis.reject_analysis (+ hypothesis/gap/signal). Файлы output/ не нужны.
+Вход — версия резюме из resume.*, вакансия одним из трёх источников (hh-id из hh.*, URL
+страницы hh или вставленный текст — см. tools/vacancy/resolve.py) и текст отказа (строкой
+или файлом). Опционально берётся последний прогон валидации из analysis.resume_review (сигнал
+глубины RJ-007). Выход — разбор в analysis.reject_analysis (+ hypothesis/gap/signal).
 
-Пример:
+Примеры:
     python3 tools/reject/run_reject.py Version20260912121500 134521684 \
         --rejection-text "К сожалению, не хватает опыта с Kubernetes"
+    python3 tools/reject/run_reject.py Version20260912121500 \
+        --vacancy-url "https://hh.ru/vacancy/134521684" --rejection-file /tmp/reject.txt
+    python3 tools/reject/run_reject.py Version20260912121500 --vacancy-file /tmp/vacancy.txt
 """
 
 import argparse
@@ -20,15 +24,23 @@ TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 
-from store import resume_repo, vacancy_repo, reject_repo, review_repo, rules_repo   # noqa: E402
-from store.client import get_client                                                 # noqa: E402
-import analyze                                                                      # noqa: E402
+from store import resume_repo, reject_repo, review_repo, rules_repo   # noqa: E402
+from store.client import get_client                                   # noqa: E402
+from vacancy.resolve import resolve_demand                            # noqa: E402
+import analyze                                                        # noqa: E402
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Разбор отказа: гипотезы причины в analysis.reject_analysis (RJ, UC-003).")
     ap.add_argument("resume_version", help="Метка версии резюме (resume.resume.version_label).")
-    ap.add_argument("vacancy_id", help="Строковый hh-id вакансии (hh.vacancies.vacancy_id).")
+    ap.add_argument("vacancy_id", nargs="?", help="Строковый hh-id вакансии (hh.vacancies.vacancy_id).")
+    ap.add_argument("--vacancy-url", dest="vacancy_url", help="Ссылка на страницу вакансии hh (загрузка по сессии).")
+    ap.add_argument("--vacancy-text", dest="vacancy_text", help="Текст вакансии строкой.")
+    ap.add_argument("--vacancy-file", dest="vacancy_file", help="Путь к файлу с текстом вакансии.")
+    ap.add_argument("--vacancy-title", dest="vacancy_title", help="Заголовок вакансии (для режима text).")
+    ap.add_argument("--employer", help="Работодатель (для режима text).")
+    ap.add_argument("--session", help="Файл сессии hh (storage_state) для режима url.")
+    ap.add_argument("--no-headless", action="store_true", help="Показать окно браузера (режим url).")
     ap.add_argument("--candidate", help="Слаг кандидата — уточнитель версии.")
     ap.add_argument("--variant", help="Вариант версии — уточнитель версии.")
     ap.add_argument("--rejection-text", dest="rejection_text", help="Текст отказа строкой.")
@@ -50,12 +62,27 @@ def main(argv=None):
             return 2
         rejection_source = os.path.abspath(args.rejection_file)
 
+    vacancy_text = args.vacancy_text or ""
+    if args.vacancy_file:
+        try:
+            with open(args.vacancy_file, encoding="utf-8") as fh:
+                vacancy_text = fh.read()
+        except FileNotFoundError:
+            print(f"Файл текста вакансии не найден: {args.vacancy_file}", file=sys.stderr)
+            return 2
+
     client = get_client()
     resume = resume_repo.read_resume_canonical(client, args.resume_version, args.candidate, args.variant)
     try:
-        vacancy = vacancy_repo.read_vacancy_demand(client, args.vacancy_id)
-    except LookupError as error:
+        vacancy, _vac_source = resolve_demand(
+            client, vacancy_id=args.vacancy_id, url=args.vacancy_url,
+            text=(vacancy_text or None), title=args.vacancy_title, employer=args.employer,
+            session_file=args.session, headless=not args.no_headless)
+    except (ValueError, LookupError) as error:
         print(f"Ошибка: {error}", file=sys.stderr)
+        return 2
+    except RuntimeError as error:
+        print(f"Ошибка загрузки вакансии по URL: {error}", file=sys.stderr)
         return 2
     review = None if args.no_review else review_repo.fetch_latest_review(client, args.resume_version)
     rj_rule_ids = rules_repo.fetch_rule_ids(client, "RJ")

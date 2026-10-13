@@ -38,8 +38,10 @@ argument-hint: <version_label> [vacancy_id] [политика-достоверн
 Вход: `$ARGUMENTS` —
 
 1. `version_label` резюме (`resume.resume.version_label`) — обязателен;
-2. `vacancy_id` — строковый hh-id вакансии (`hh.vacancies.vacancy_id`); если вакансии нет в hh,
-   заголовок/работодателя можно передать явно при сохранении;
+2. **вакансия — одним из трёх источников** (метаданные заголовок/работодатель):
+   - `VACANCY=<hh-id>` — заголовок/работодатель из `hh.*`;
+   - `VACANCY_URL=<ссылка hh>` — грузятся браузером по сессии (`make hh-login`);
+   - текст — передать `--vacancy-title`/`--employer` явно (вакансии в сети нет);
 3. опционально политика достоверности: `honest` | `augment` | `overreach` (по умолчанию `honest`);
 4. опционально площадка: `hh` | `linkedin` | `email` (по умолчанию `hh`).
 
@@ -49,14 +51,16 @@ argument-hint: <version_label> [vacancy_id] [политика-достоверн
 
 1. Убедиться, что есть venv: `make backend-venv`.
 2. Загрузить правила `CL` (и смежные `CR`/`EV`/`PLAT`) из `rules.rule`; пак роли — по `meta.target_role`.
-3. Прочитать резюме (`resume.*`) и спрос вакансии (`hh.*` по `vacancy_id`); сматчить требования.
+3. Прочитать резюме (`resume.*`) и спрос вакансии (из `hh.*` по `VACANCY`, со страницы по
+   `VACANCY_URL` либо из переданного текста); сматчить требования.
 4. Собрать письмо по правилам `CL` (структура `CL-005`, объём `CL-004`, привязка `CL-003`, тон
    `CL-007`, формат площадки `CL-014`). Оформить md по канону (Метаданные / Письмо / Покрытие
    требований / Gap-требования / Применённые правила) и plain-text тело письма отдельным файлом.
 5. Сохранить: `make cover-letter VERSION=<version_label> MD=/tmp/cover.md TXT=/tmp/cover.txt
    VACANCY=<vacancy_id> COVER_ARGS='--policy <режим> --platform <площадка> --language <язык>'`.
-   Обёртка над `tools/cover/run_cover.py`: берёт заголовок/работодателя из `hh.*` и пишет в
-   `analysis.cover_letter`.
+   Вместо `VACANCY=` можно указать `VACANCY_URL='<ссылка hh>'` (заголовок/работодатель загрузятся со
+   страницы) либо передать их текстом в `COVER_ARGS='--vacancy-title "…" --employer "…"'`. Обёртка над
+   `tools/cover/run_cover.py`: берёт заголовок/работодателя из источника и пишет в `analysis.cover_letter`.
 6. Показать покрытие, gap и текст; провести ревью с соискателем.
 
 Файлы `output/cover-letters/` не используются: выход — строка в `analysis.cover_letter`.
@@ -77,3 +81,4 @@ argument-hint: <version_label> [vacancy_id] [политика-достоверн
 | Версия | Дата | Задача | Агент | Модель | Описание изменений |
 |--------|------|--------|-------|--------|--------------------|
 | 1.0.0 | 2026-10-03 | Задача 001: перенос команд cv-system под ClickHouse | Claude Code | Claude Opus 4.8 | Начальное создание в foundary: резюме — из `resume.*`, вакансия — из `hh.*` по `vacancy_id`, выход — `analysis.cover_letter` (`body_md` + `body_txt`) вместо `output/cover-letters/`; детерминированная часть — только запись (`store/cover_repo.py`, `tools/cover/run_cover.py`, `make cover-letter`), текст письма остаётся LLM-шагом агента |
+| 1.1.0 | 2026-10-13 | FNDR-006: три источника вакансии (hh-id/URL/текст) | Claude Code | Claude Opus 4.8 | Метаданные вакансии (заголовок/работодатель) берутся одним из трёх источников: `VACANCY=<id>` (из `hh.*`), `VACANCY_URL=<ссылка hh>` (загрузка браузером по сессии через `tools/vacancy/fetch.py`, вход `make hh-login`) или текст (явные `--vacancy-title`/`--employer`). `run_cover.py` переведён на единый резолвер `tools/vacancy/resolve.py` (добавлены флаги `--vacancy-url/--session/--no-headless`). «Аргументы» и шаги 3/5 «Действий» дополнены тремя источниками |

@@ -19,8 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)
 
-from store import resume_repo, vacancy_repo, cover_repo   # noqa: E402
-from store.client import get_client                       # noqa: E402
+from store import resume_repo, cover_repo   # noqa: E402
+from store.client import get_client         # noqa: E402
+from vacancy.resolve import resolve_demand  # noqa: E402
 
 
 def _read(path, required):
@@ -40,8 +41,11 @@ def main(argv=None):
     ap.add_argument("--md", required=True, help="Путь к md-артефакту письма (полный, по шаблону CL).")
     ap.add_argument("--txt", help="Путь к plain-text телу письма (под поле отклика площадки).")
     ap.add_argument("--vacancy", help="Строковый hh-id вакансии (hh.vacancies.vacancy_id); если есть.")
-    ap.add_argument("--vacancy-title", help="Заголовок вакансии (если вакансии нет в hh.*).")
-    ap.add_argument("--employer", help="Работодатель (если вакансии нет в hh.*).")
+    ap.add_argument("--vacancy-url", dest="vacancy_url", help="Ссылка на страницу вакансии hh (загрузка по сессии).")
+    ap.add_argument("--vacancy-title", help="Заголовок вакансии (режим text / если вакансии нет в hh.*).")
+    ap.add_argument("--employer", help="Работодатель (режим text / если вакансии нет в hh.*).")
+    ap.add_argument("--session", help="Файл сессии hh (storage_state) для режима url.")
+    ap.add_argument("--no-headless", action="store_true", help="Показать окно браузера (режим url).")
     ap.add_argument("--candidate", help="Слаг кандидата — уточнитель версии и запись.")
     ap.add_argument("--variant", help="Вариант версии — уточнитель.")
     ap.add_argument("--policy", choices=["honest", "augment", "overreach"], default="honest",
@@ -59,13 +63,18 @@ def main(argv=None):
 
     vacancy_id = args.vacancy
     vacancy_title, employer = args.vacancy_title, args.employer
-    if args.vacancy:
+    if args.vacancy or args.vacancy_url:
         try:
-            vac = vacancy_repo.read_vacancy_demand(client, args.vacancy)
+            vac, _vac_source = resolve_demand(
+                client, vacancy_id=args.vacancy, url=args.vacancy_url,
+                session_file=args.session, headless=not args.no_headless)
+            vacancy_id = vacancy_id or vac.get("vacancy_id")
             vacancy_title = vacancy_title or vac.get("title")
             employer = employer or vac.get("employer")
         except LookupError as error:
             print(f"Предупреждение: {error} — пишу письмо без метаданных вакансии из hh.*", file=sys.stderr)
+        except (ValueError, RuntimeError) as error:
+            print(f"Предупреждение: не удалось получить вакансию ({error}) — пишу без её метаданных", file=sys.stderr)
 
     cover_id = cover_repo.save_cover_letter(
         client, args.resume_version, candidate, body_md, body_txt=body_txt,

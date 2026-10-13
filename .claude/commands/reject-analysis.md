@@ -50,11 +50,21 @@ cv-system и переведена на хранилище foundary: резюме
 Вход: `$ARGUMENTS` —
 
 1. `version_label` резюме (`resume.resume.version_label`);
-2. `vacancy_id` — строковый hh-id вакансии (`hh.vacancies.vacancy_id`);
+2. **вакансия — одним из трёх источников** (пользователь выбирает удобный):
+   - `VACANCY=<hh-id>` — строковый hh-id из домена `hh.*` (нужен предварительный сбор вакансии в БД;
+     есть структурный разбор на requirements/responsibilities/nice_to_have);
+   - `VACANCY_URL=<ссылка hh>` — страница вакансии грузится браузером по сессии
+     (`tools/vacancy/fetch.py`, вход — `make hh-login`); `key_skills` берутся из тегов, описание — в
+     requirements целиком;
+   - `VACANCY_TEXT=<текст>` (или `--vacancy-file`) — вставленный текст вакансии, без обращения к сети.
 3. опционально текст отказа (если его нет — разбор идёт по разрывам, причина реконструируется).
 
 Если версии/вакансии не хватает — запросить у пользователя. Целевая роль берётся из `title`
 вакансии, резюме или уточняется.
+
+> **Примечание:** для `VACANCY_URL`/`VACANCY_TEXT` структурного разбора спроса нет — детерминированное
+> покрытие приблизительно (особенно в text: `key_skills` пусты), и тонкий матчинг требований против
+> резюме берёт на себя LLM-шаг агента над текстом requirements. Режим `VACANCY` (hh-id) точнее.
 
 ---
 
@@ -66,8 +76,10 @@ cv-system и переведена на хранилище foundary: резюме
    нет — вывод падает на `_general`. Полученный набор (`RJ-001..014` + смежные `FX`/`CR`/`EV` + пак
    роли) — **вход для LLM-шага 4**. Без него финализация гипотез не ведётся: правила не додумываются.
 3. **Запустить детерминированный посев:** `make reject-analysis VERSION=<version_label>
-   VACANCY=<vacancy_id> REJECTION='<текст отказа>'` (без `REJECTION` — реконструкция по разрывам;
-   доп. флаги — `REJECT_ARGS='--no-review'`, `--profile`). Обёртка над `tools/reject/run_reject.py`:
+   VACANCY=<vacancy_id> REJECTION='<текст отказа>'` — вместо `VACANCY=` можно указать
+   `VACANCY_URL='<ссылка hh>'` или `VACANCY_TEXT='<текст вакансии>'` (ровно один источник). Без
+   `REJECTION` — реконструкция по разрывам; доп. флаги — `REJECT_ARGS='--no-review'`, `--profile`,
+   для url — `--no-headless`/`--session`. Обёртка над `tools/reject/run_reject.py`:
    читает резюме из `resume.*`, вакансию из `hh.*`, последний прогон валидации из
    `analysis.resume_review` (сигнал RJ-007), коды правил `RJ` из `rules.rule` и пишет разбор в
    `analysis.reject_analysis` (+ `reject_hypothesis`/`reject_gap`/`reject_signal`). Ядро классифицирует
@@ -133,3 +145,4 @@ LLM-шаг применяет полные формулировки из све�
 |--------|------|--------|-------|--------|--------------------|
 | 1.0.0 | 2026-10-03 | Задача 001: перенос команд cv-system под ClickHouse | Claude Code | Claude Opus 4.8 | Начальное создание в foundary: резюме — из `resume.*`, вакансия — из `hh.*` (вместо CSV), сигнал глубины RJ-007 — из `analysis.resume_review` (вместо файла review), выход — `analysis.reject_analysis` (+ `reject_hypothesis`/`reject_gap`/`reject_signal`) вместо `output/reject/`; ядро `tools/reject/analyze.py` переиспользует точечный матчинг `plan_point`; слой `store/reject_repo.py`, цель `make reject-analysis`; `analysis.reject_gap.df_pct` ослаблен до Nullable (точечный матчинг без df_pct) |
 | 1.1.0 | 2026-10-13 | FNDR-005: перевести разбор отказа на правила из `rules.*` | Claude Code | Claude Opus 4.8 | Команда приведена к паритету с `resume-adapt-point` по оперированию правилами БД. Добавлен шаг загрузки правил `make rules-show CATS='RJ FX CR EV' ROLE= SENIORITY=` и раздел «Правила» с картой «категория → роль в разборе» (`RJ` ведущая, `FX`/`CR`/`EV` и пак роли — смежные); источник истины — БД, формулировки правил в команде не дублируются. Шаг LLM-финализации пересобран и привязан к выгруженным `RJ-001..014`. Движок (`run_reject.py`/`analyze.py`) читает коды правил `RJ` из `rules.rule` через `store.rules_repo` и кладёт реальный набор в `meta.rules` вместо прежнего литерала `"RJ (rules.rule) + FX/CR через review"`, который заявлял чтение правил без фактического обращения к БД |
+| 1.2.0 | 2026-10-13 | FNDR-006: три источника вакансии (hh-id/URL/текст) | Claude Code | Claude Opus 4.8 | Вакансия принимается одним из трёх источников вместо только hh-id: `VACANCY=<id>` (из `hh.*`), `VACANCY_URL=<ссылка hh>` (загрузка страницы браузером по сессии через новый `tools/vacancy/fetch.py` — порт сборщика cv-system, авторизация переиспользует `tools/publish/login.py`) или `VACANCY_TEXT=`/`--vacancy-file` (вставленный текст). Единый резолвер `tools/vacancy/resolve.py` приводит все три к форме спроса `read_vacancy_demand`; `run_reject.py` переведён на него (позиционный `vacancy_id` стал опциональным, добавлены флаги `--vacancy-url/--vacancy-text/--vacancy-file/--session/--no-headless`). Раздел «Аргументы» и шаг 3 «Действий» переописаны под три источника с оговоркой о приблизительном детерминированном покрытии в url/text |

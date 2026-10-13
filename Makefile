@@ -1,7 +1,7 @@
 .PHONY: help init init-host init-env init-dirs init-gitignore init-ssh-key init-ssh-config \
 	openspec-init db-up db-apply db-down db-reset db-psql backend-venv review resume-parse resume-md \
 	adapt-plan adapt-plan-point adapt-save adapt-diff reject-analysis cover-letter hh-publish hh-login \
-	rules-show
+	rules-show vacancy-fetch
 
 # Инфраструктура данных проекта описана в docker-compose.yaml (он подключает файл
 # окружения агента через include). Все цели БД ходят через него явным -f, чтобы не
@@ -225,12 +225,16 @@ adapt-plan: ## План адаптации из hh.* (VERSION= [SEARCH_QUERY=] [
 			$(if $(SOURCES),--sources $(SOURCES)) \
 			--out "$(OUT)" $(ADAPT_ARGS)
 
-# Шаг adapt-plan-point: план точечной адаптации из resume.* (VERSION) и вакансии hh.* (VACANCY)
-# в рабочий файл OUT. В БД не пишет — артефакт сохраняет adapt-save с result_version.
-adapt-plan-point: ## План точечной адаптации в файл (VERSION= VACANCY= [OUT=] [ADAPT_ARGS=])
-	@test -n "$(VERSION)" && test -n "$(VACANCY)" || { echo "нужны VERSION=<version_label> и VACANCY=<vacancy_id>"; exit 2; }
+# Шаг adapt-plan-point: план точечной адаптации из resume.* (VERSION) и вакансии (VACANCY hh-id,
+# VACANCY_URL ссылка hh или VACANCY_TEXT текст) в рабочий файл OUT. В БД не пишет — сохраняет adapt-save.
+adapt-plan-point: ## План точечной адаптации в файл (VERSION= {VACANCY=|VACANCY_URL=|VACANCY_TEXT=} [OUT=] [ADAPT_ARGS=])
+	@test -n "$(VERSION)" || { echo "нужен VERSION=<version_label>"; exit 2; }
+	@test -n "$(VACANCY)$(VACANCY_URL)$(VACANCY_TEXT)" || { echo "нужен источник вакансии: VACANCY= | VACANCY_URL= | VACANCY_TEXT="; exit 2; }
 	@set -a; . ./.env; set +a; \
-		./.venv/bin/python tools/adapt/run_plan_point.py "$(VERSION)" "$(VACANCY)" --out "$(OUT)" $(ADAPT_ARGS)
+		./.venv/bin/python tools/adapt/run_plan_point.py "$(VERSION)" $(if $(VACANCY),"$(VACANCY)") \
+			$(if $(VACANCY_URL),--vacancy-url "$(VACANCY_URL)") \
+			$(if $(VACANCY_TEXT),--vacancy-text "$(VACANCY_TEXT)") \
+			--out "$(OUT)" $(ADAPT_ARGS)
 
 # Шаг adapt-save: пишет план (PLAN из adapt-plan) в analysis.adapt_plan (+дети) с привязкой
 # к исходной версии BASE, кандидату CANDIDATE и порождённой версии RESULT.
@@ -249,21 +253,32 @@ adapt-diff: ## Diff двух версий резюме (BASE= ADAPTED= [PLAN_ID=
 		./.venv/bin/python tools/diff/run_diff.py "$(BASE)" "$(ADAPTED)" \
 			$(if $(PLAN_ID),--plan-id "$(PLAN_ID)") $(DIFF_ARGS)
 
-# Разбор отказа: по версии резюме (VERSION) и вакансии hh (VACANCY) с текстом отказа (REJECTION)
-# строит гипотезы причины в analysis.reject_analysis (+дети). Доп. флаги — REJECT_ARGS.
-reject-analysis: ## Разбор отказа в analysis.reject_analysis (VERSION= VACANCY= [REJECTION=] [REJECT_ARGS=])
-	@test -n "$(VERSION)" && test -n "$(VACANCY)" || { echo "нужны VERSION=<version_label> и VACANCY=<vacancy_id>"; exit 2; }
+# vacancy-fetch: загрузка одной вакансии hh по ссылке (URL) в JSON (stdout, опц. файл VAC_OUT) по
+# сессии secrets/hh_session.json (вход — make hh-login). Доп. флаги (--no-headless/--session) — FETCH_ARGS.
+vacancy-fetch: ## Загрузить вакансию hh по ссылке в JSON (URL= [VAC_OUT=] [FETCH_ARGS=])
+	@test -n "$(URL)" || { echo "нужен URL=<ссылка на вакансию hh>"; exit 2; }
 	@set -a; . ./.env; set +a; \
-		./.venv/bin/python tools/reject/run_reject.py "$(VERSION)" "$(VACANCY)" \
+		./.venv/bin/python tools/vacancy/fetch.py "$(URL)" $(if $(VAC_OUT),-o "$(VAC_OUT)") $(FETCH_ARGS)
+
+# Разбор отказа: по версии резюме (VERSION) и вакансии (VACANCY hh-id, VACANCY_URL ссылка hh или
+# VACANCY_TEXT текст) с текстом отказа (REJECTION) строит гипотезы в analysis.reject_analysis (+дети).
+reject-analysis: ## Разбор отказа в analysis.reject_analysis (VERSION= {VACANCY=|VACANCY_URL=|VACANCY_TEXT=} [REJECTION=] [REJECT_ARGS=])
+	@test -n "$(VERSION)" || { echo "нужен VERSION=<version_label>"; exit 2; }
+	@test -n "$(VACANCY)$(VACANCY_URL)$(VACANCY_TEXT)" || { echo "нужен источник вакансии: VACANCY=<id> | VACANCY_URL=<url> | VACANCY_TEXT=<текст>"; exit 2; }
+	@set -a; . ./.env; set +a; \
+		./.venv/bin/python tools/reject/run_reject.py "$(VERSION)" $(if $(VACANCY),"$(VACANCY)") \
+			$(if $(VACANCY_URL),--vacancy-url "$(VACANCY_URL)") \
+			$(if $(VACANCY_TEXT),--vacancy-text "$(VACANCY_TEXT)") \
 			$(if $(REJECTION),--rejection-text "$(REJECTION)") $(REJECT_ARGS)
 
 # Сопроводительное письмо: сохраняет агент-сгенерированное письмо (MD, опц. TXT) под вакансию
-# (VACANCY из hh) в analysis.cover_letter. Доп. флаги — COVER_ARGS (--policy/--platform/--language).
-cover-letter: ## Сохранить письмо в analysis.cover_letter (VERSION= MD= [TXT=] [VACANCY=] [COVER_ARGS=])
+# (VACANCY hh-id или VACANCY_URL ссылка hh) в analysis.cover_letter. Доп. флаги — COVER_ARGS.
+cover-letter: ## Сохранить письмо в analysis.cover_letter (VERSION= MD= [TXT=] [VACANCY=|VACANCY_URL=] [COVER_ARGS=])
 	@test -n "$(VERSION)" && test -n "$(MD)" || { echo "нужны VERSION=<version_label> и MD=<письмо.md>"; exit 2; }
 	@set -a; . ./.env; set +a; \
 		./.venv/bin/python tools/cover/run_cover.py "$(VERSION)" --md "$(MD)" \
-			$(if $(TXT),--txt "$(TXT)") $(if $(VACANCY),--vacancy "$(VACANCY)") $(COVER_ARGS)
+			$(if $(TXT),--txt "$(TXT)") $(if $(VACANCY),--vacancy "$(VACANCY)") \
+			$(if $(VACANCY_URL),--vacancy-url "$(VACANCY_URL)") $(COVER_ARGS)
 
 # hh-publish: публикация резюме (VERSION) на hh в analysis.publication. Без флагов — dry-run (сборка
 # плана). Живой прогон в браузере — PUBLISH_ARGS='--apply --publish --photo-id <id>' (нужна сессия hh).
