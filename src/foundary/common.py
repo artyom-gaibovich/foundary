@@ -13,7 +13,10 @@ class ApplicationError(Exception):
 
 
 def canonical(value) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        raise ApplicationError("DOCUMENT_INVALID", "Содержание должно быть конечным JSON без неподдержанных значений.") from None
 
 
 def checksum(value) -> str:

@@ -1,12 +1,10 @@
 """Проверка формы, типов, владения и ссылок профессионального документа 1.0."""
 
 import datetime
-import json
-from pathlib import Path
 from jsonschema import Draft202012Validator
 from foundary.common import ApplicationError, canonical
+from foundary.resumes.domain.grammar import SCHEMA
 
-SCHEMA = json.loads(Path(__file__).with_name("grammar.schema.json").read_text())
 VALIDATOR = Draft202012Validator(SCHEMA)
 
 

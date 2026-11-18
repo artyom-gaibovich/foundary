@@ -6,6 +6,7 @@ from foundary.resumes.application.accept import AcceptVersionUseCase
 from foundary.resumes.application.read import ReadVersionsUseCase
 from foundary.resumes.infrastructure.postgres import PostgresVersionReader, PostgresVersionWriter
 from foundary.resumes.domain.validation import validate_definition
+from foundary.runs.domain.snapshot import safe_context
 from foundary.settings.application.revisions import SaveSettingsUseCase, ReadSettingsUseCase
 from foundary.settings.infrastructure.postgres import PostgresSettingsWriter, PostgresSettingsReader
 from foundary.runs.application.context import SaveSnapshotUseCase, SaveArtifactUseCase, ReadContextUseCase
@@ -17,11 +18,13 @@ from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
 
 
 def validate_settings(kind, revision_id, definition_id, body):
-    if kind != "structure":
-        raise ApplicationError("SETTINGS_KIND_UNSUPPORTED", "Пока доступно сохранение профессиональной структуры.")
-    validate_definition(body)
-    if body["revision_id"] != revision_id or body["definition_id"] != definition_id:
-        raise ApplicationError("REVISION_CONFLICT", "Идентификаторы редакции не совпадают с содержимым.", 409)
+    if kind not in {"structure", "rules", "profile", "profession"} or not isinstance(body, dict):
+        raise ApplicationError("SETTINGS_KIND_UNSUPPORTED", "Неподдержанный вид профессиональных настроек.")
+    safe_context(body)
+    if kind == "structure":
+        validate_definition(body)
+        if body["revision_id"] != revision_id or body["definition_id"] != definition_id:
+            raise ApplicationError("REVISION_CONFLICT", "Идентификаторы редакции не совпадают с содержимым.", 409)
 
 
 @dataclass(frozen=True)

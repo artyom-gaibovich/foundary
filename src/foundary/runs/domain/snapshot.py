@@ -53,8 +53,10 @@ def create_snapshot(snapshot_id, operation_id, body, actor, reason):
     if set(body) != required or body["format_version"] != "1.0":
         raise ApplicationError("SNAPSHOT_INVALID", "Нужны полные неизменяемые входы запуска версии 1.0.")
     executor = body["executor"]
-    if not isinstance(executor, dict) or set(executor) - EXECUTOR_FIELDS:
+    if not isinstance(executor, dict) or set(executor) - EXECUTOR_FIELDS or not {"kind", "adapter_type", "connection_id", "model", "parameters"} <= set(executor):
         raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Недопустимые поля конфигурации исполнителя.")
+    if not isinstance(executor["parameters"], dict) or set(executor["parameters"]) - {"temperature", "top_p", "max_tokens", "seed"}:
+        raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Неподдержанные параметры генерации.")
     from urllib.parse import urlsplit
     endpoint = executor.get("endpoint")
     if endpoint:
