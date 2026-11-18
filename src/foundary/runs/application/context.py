@@ -1,0 +1,73 @@
+"""Сценарии сохранения контекста и чтения истории без текущих настроек."""
+
+from dataclasses import dataclass
+from typing import Protocol
+import json
+from foundary.runs.domain.snapshot import SnapshotWriteRepository, ArtifactWriteRepository, create_snapshot, create_artifact
+
+
+class RunReadRepository(Protocol):
+    def context(self, snapshot_id: str) -> dict: ...
+
+
+@dataclass(frozen=True)
+class SaveSnapshotInput:
+    snapshot_id: str
+    operation_id: str
+    body_json: str
+    actor: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class SaveArtifactInput:
+    artifact_id: str
+    snapshot_id: str
+    kind: str
+    body_json: str
+    actor: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class SavedOutput:
+    id: str
+    checksum: str
+
+
+class SaveSnapshotUseCase:
+    def __init__(self, snapshots: SnapshotWriteRepository):
+        self.snapshots = snapshots
+
+    def execute(self, value: SaveSnapshotInput) -> SavedOutput:
+        snapshot = create_snapshot(value.snapshot_id, value.operation_id, json.loads(value.body_json), value.actor, value.reason)
+        self.snapshots.append(snapshot)
+        return SavedOutput(snapshot.snapshot_id, snapshot.checksum)
+
+
+class SaveArtifactUseCase:
+    def __init__(self, artifacts: ArtifactWriteRepository):
+        self.artifacts = artifacts
+
+    def execute(self, value: SaveArtifactInput) -> SavedOutput:
+        artifact = create_artifact(value.artifact_id, value.snapshot_id, value.kind, json.loads(value.body_json), value.actor, value.reason)
+        self.artifacts.append(artifact)
+        return SavedOutput(artifact.artifact_id, artifact.checksum)
+
+
+@dataclass(frozen=True)
+class ReadContextInput:
+    snapshot_id: str
+
+
+@dataclass(frozen=True)
+class ReadContextOutput:
+    context: dict
+
+
+class ReadContextUseCase:
+    def __init__(self, runs: RunReadRepository):
+        self.runs = runs
+
+    def execute(self, value: ReadContextInput) -> ReadContextOutput:
+        return ReadContextOutput(self.runs.context(value.snapshot_id))
