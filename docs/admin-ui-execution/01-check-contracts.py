@@ -176,7 +176,7 @@ def main():
         "required_field": lambda d: d["entities"][0]["values"].pop("name"),
         "required_empty": lambda d: d["entities"][0]["values"].update(name=""),
         "revision_mismatch": lambda d: d.update(structure_revision_id="other"),
-        "entity_type": lambda d: d["entities"][0].update(type="unknown"),
+        "reference_type": lambda d: d["entities"][0].update(type="unknown"),
         "null_value": lambda d: d["entities"][0]["values"].update(name=None),
         "source_reference": lambda d: d["entities"][0]["source_refs"].append("missing"),
         "duplicate_reference": lambda d: d["sections"]["experience"].append("it-job-a"),
