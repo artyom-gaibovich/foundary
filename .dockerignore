@@ -1,0 +1,13 @@
+.git
+.env
+.venv
+secrets
+.ssh
+.claude-accounts
+.local
+docs/db/data
+openspec/changes/archive
+frontend/node_modules
+frontend/dist
+**/__pycache__
+.DS_Store

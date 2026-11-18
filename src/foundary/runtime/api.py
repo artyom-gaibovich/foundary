@@ -1,0 +1,180 @@
+"""Локальный HTTP-транспорт: только сценарии приложения и безопасные ошибки."""
+
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+import base64
+import binascii
+import json
+import logging
+import os
+from pathlib import Path
+from uuid import UUID
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import JSONResponse, Response, FileResponse
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field
+from foundary.common import ApplicationError, canonical, new_id
+from foundary.resumes.application.accept import AcceptInput
+from foundary.resumes.application.read import ReadVersionInput
+from foundary.settings.application.revisions import SaveSettingsInput
+from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput
+from foundary.files.application.artifacts import SaveFileInput, ReadFileInput
+from foundary.demand.application.vacancies import VacancyInput
+
+
+class AuditBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    actor: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class VersionBody(AuditBody):
+    document: dict
+    parent_version_id: UUID | None = None
+
+
+class SettingsBody(AuditBody):
+    revision_id: UUID
+    definition_id: UUID
+    kind: str
+    body: dict
+    restored_from: UUID | None = None
+
+
+class SnapshotBody(AuditBody):
+    snapshot_id: UUID
+    operation_id: UUID
+    body: dict
+
+
+class ArtifactBody(AuditBody):
+    artifact_id: UUID
+    snapshot_id: UUID
+    kind: str
+    body: dict
+
+
+class FileBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    original_name: str
+    media_type: str
+    content_base64: str = Field(max_length=14 * 1024 * 1024)
+    provenance: dict
+    version_id: UUID | None = None
+    snapshot_id: UUID | None = None
+
+
+def create_app(services, *, readiness, storage_status, static_dir=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        # Ошибка миграции не маскируется запуском поверх неполной схемы.
+        readiness()
+        yield
+
+    app = FastAPI(title="foundary", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+
+    @app.exception_handler(ApplicationError)
+    async def application_error(request, error):
+        return JSONResponse(status_code=error.status, content={"code": error.code, "message": error.message, "details": [], "retryable": error.status == 503, "correlation_id": new_id()})
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, error):
+        return JSONResponse(status_code=422, content={"code": "INPUT_INVALID", "message": "Проверьте обязательные поля и типы данных.", "details": [{"path": ".".join(map(str, e["loc"])), "reason": e["type"]} for e in error.errors()], "retryable": False, "correlation_id": new_id()})
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request, error):
+        correlation_id = new_id()
+        logging.getLogger("foundary").error("request_failed correlation_id=%s type=%s", correlation_id, type(error).__name__)
+        return JSONResponse(status_code=503, content={"code": "STORAGE_UNAVAILABLE", "message": "Хранилище недоступно. Проверьте локальные сервисы и повторите действие.", "details": [], "retryable": True, "correlation_id": correlation_id})
+
+    @app.get("/health/ready")
+    def ready():
+        readiness()
+        return {"ready": True}
+
+    @app.get("/api/storage")
+    def status():
+        return storage_status()
+
+    @app.get("/api/versions")
+    def versions():
+        return {"versions": services.read_versions.execute(ReadVersionInput()).versions}
+
+    @app.get("/api/versions/{version_id}")
+    def version(version_id: UUID):
+        return services.read_versions.execute(ReadVersionInput(str(version_id))).versions[0]
+
+    @app.post("/api/versions", status_code=201)
+    def accept(body: VersionBody):
+        return asdict(services.accept_version.execute(AcceptInput(canonical(body.document), body.actor, body.reason, str(body.parent_version_id) if body.parent_version_id else None)))
+
+    @app.post("/api/settings/revisions", status_code=201)
+    def save_settings(body: SettingsBody):
+        return asdict(services.save_settings.execute(SaveSettingsInput(str(body.revision_id), str(body.definition_id), body.kind, canonical(body.body), body.actor, body.reason, str(body.restored_from) if body.restored_from else None)))
+
+    @app.get("/api/settings/revisions/{revision_id}")
+    def settings(revision_id: UUID):
+        return services.settings.get(str(revision_id))
+
+    @app.get("/api/settings/{definition_id}/history")
+    def settings_history(definition_id: UUID):
+        return {"revisions": services.settings.history(str(definition_id))}
+
+    @app.post("/api/runs/snapshots", status_code=201)
+    def snapshot(body: SnapshotBody):
+        return asdict(services.save_snapshot.execute(SaveSnapshotInput(str(body.snapshot_id), str(body.operation_id), canonical(body.body), body.actor, body.reason)))
+
+    @app.post("/api/runs/artifacts", status_code=201)
+    def artifact(body: ArtifactBody):
+        return asdict(services.save_artifact.execute(SaveArtifactInput(str(body.artifact_id), str(body.snapshot_id), body.kind, canonical(body.body), body.actor, body.reason)))
+
+    @app.get("/api/runs/snapshots/{snapshot_id}")
+    def context(snapshot_id: UUID):
+        return services.read_context.execute(ReadContextInput(str(snapshot_id))).context
+
+    @app.post("/api/files", status_code=201)
+    def save_file(body: FileBody):
+        try:
+            content = base64.b64decode(body.content_base64, validate=True)
+        except (ValueError, binascii.Error):
+            raise ApplicationError("FILE_ENCODING_INVALID", "Содержимое файла не является корректным base64.") from None
+        return asdict(services.save_file.execute(SaveFileInput(content, body.original_name, body.media_type, canonical(body.provenance), str(body.version_id) if body.version_id else None, str(body.snapshot_id) if body.snapshot_id else None)))
+
+    @app.get("/api/files/{artifact_id}")
+    def file(artifact_id: UUID):
+        result = services.read_file.execute(ReadFileInput(str(artifact_id)))
+        # Original name хранится как метаданные, в заголовок/путь не подставляется.
+        return Response(content=result.content, media_type="application/octet-stream", headers={"Content-Disposition": 'attachment; filename="' + str(artifact_id) + '"', "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/vacancies")
+    def vacancies(limit: int = Query(30, ge=1, le=100)):
+        return {"vacancies": services.read_vacancies.execute(VacancyInput(limit)).vacancies}
+
+    if static_dir:
+        root = Path(static_dir).resolve()
+
+        @app.get("/{path:path}")
+        def frontend(path: str):
+            target = (root / path).resolve()
+            if not target.is_relative_to(root):
+                raise ApplicationError("NOT_FOUND", "Страница не найдена.", 404)
+            if path.startswith(("api/", "health/")):
+                raise ApplicationError("NOT_FOUND", "Метод не найден.", 404)
+            response = FileResponse(target if target.is_file() else root / "index.html")
+            response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            return response
+    return app
+
+
+def application():
+    from foundary.runtime.bootstrap import build_services
+    from foundary.storage.postgres import Database
+    db = Database.from_environment()
+
+    def storage_status():
+        with db.connection() as conn:
+            runtime = conn.execute("SELECT backend,switched_at FROM admin_runtime WHERE singleton").fetchone()
+            count = conn.execute("SELECT count(*) AS n FROM resume_versions").fetchone()["n"]
+        return {"backend": runtime["backend"], "switched_at": runtime["switched_at"], "versions": count, "demand_source": "clickhouse"}
+
+    return create_app(build_services(db, os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")), readiness=lambda: db.ready(os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")), storage_status=storage_status, static_dir=os.environ.get("FOUNDARY_STATIC_DIR"))

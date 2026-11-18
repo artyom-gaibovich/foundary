@@ -156,7 +156,7 @@ db-up: ## Поднять ClickHouse (foundary-clickhouse)
 # Накатить DDL-миграции и загрузить перенесённые данные через одноразовый init-сервис.
 # Идемпотентно: CREATE ... IF NOT EXISTS, данные грузятся TRUNCATE + INSERT.
 db-apply: ## Накатить миграции и загрузить данные (foundary-clickhouse-init)
-	$(COMPOSE_DB) up foundary-clickhouse-init
+	$(COMPOSE_DB) --profile legacy-bootstrap up foundary-clickhouse-init
 
 # Остановить сервисы БД; том состояния сохраняется.
 db-down: ## Остановить сервисы БД (данные в томе сохраняются)
@@ -292,3 +292,35 @@ hh-publish: ## Публикация резюме в analysis.publication (VERSIO
 hh-login: ## Интерактивный вход на hh.ru (сессия secrets/hh_session.json)
 	@set -a; . ./.env 2>/dev/null; set +a; \
 		./.venv/bin/python tools/publish/login.py
+
+.PHONY: admin-up admin-stop admin-migrate admin-analyze admin-copy admin-verify admin-cutover admin-backup admin-restore admin-test
+
+admin-up: ## Безопасный старт админки и ClickHouse без старого TRUNCATE-init
+	$(COMPOSE_DB) up -d --build foundary-clickhouse foundary-admin-api
+
+admin-stop: ## Остановить админку и PostgreSQL, сохранив постоянные тома
+	$(COMPOSE_DB) stop foundary-admin-api foundary-postgres
+
+admin-migrate: ## Применить неразрушающие миграции PostgreSQL
+	$(COMPOSE_DB) run --rm --no-deps foundary-postgres-init
+
+admin-analyze: ## Анализ исходных прикладных таблиц без записи в ClickHouse
+	$(COMPOSE_DB) exec foundary-admin-api foundary-admin analyze $(ADMIN_ARGS)
+
+admin-copy: ## Идемпотентно скопировать прикладные данные, не переключая запись
+	$(COMPOSE_DB) exec foundary-admin-api foundary-admin copy $(ADMIN_ARGS)
+
+admin-verify: ## Сверить полное содержание и связи с исходным ClickHouse
+	$(COMPOSE_DB) exec foundary-admin-api foundary-admin verify $(ADMIN_ARGS)
+
+admin-cutover: ## Явно переключить хранение после сверки (ADMIN_ARGS с hash и подтверждением)
+	$(COMPOSE_DB) exec foundary-admin-api foundary-admin cutover $(ADMIN_ARGS)
+
+admin-backup: ## Согласованная копия базы и файлов (ADMIN_ARGS='--directory /var/lib/foundary/backups/name')
+	$(COMPOSE_DB) exec foundary-admin-api foundary-admin backup $(ADMIN_ARGS)
+
+admin-restore: ## Восстановление в отдельную пустую базу и каталог (через окружение целевого контейнера)
+	$(COMPOSE_DB) exec foundary-admin-api foundary-admin restore $(ADMIN_ARGS)
+
+admin-test: ## Доменная и архитектурная проверка; PG-тесты требуют FOUNDARY_TEST_DATABASE_URL
+	PYTHONPATH=src .venv/bin/python -m pytest tests/admin

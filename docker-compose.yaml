@@ -5,7 +5,7 @@
 # его сервис `claude` живёт под профилем `claude` и обычным `docker compose up` не поднимается,
 # а бизнес-сервисы данных ниже стартуют по умолчанию.
 #
-# Запуск: docker compose up -d  (поднимет foundary-clickhouse и выполнит foundary-clickhouse-init).
+# Обычный запуск не вызывает старую очистку ClickHouse. Перенос — отдельная команда.
 
 include:
   - docker-compose.yml
@@ -21,8 +21,8 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: ${CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT}
     ports:
-      - "${CLICKHOUSE_HTTP_PORT}:8123"
-      - "${CLICKHOUSE_NATIVE_PORT}:9000"
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT}:8123"
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT}:9000"
     volumes:
       - foundary-clickhouse-data:/var/lib/clickhouse
     ulimits:
@@ -41,6 +41,7 @@ services:
   # migrations/sql и грузит перенесённые данные из docs/db/data. Том наполняется только
   # этим сервисом — ручное применение миграций в работающем контейнере запрещено.
   foundary-clickhouse-init:
+    profiles: ["legacy-bootstrap"]
     image: ${CLICKHOUSE_IMAGE}
     container_name: foundary-clickhouse-init
     restart: "no"
@@ -59,8 +60,88 @@ services:
     networks:
       - foundary-net
 
+  foundary-postgres:
+    image: ${ADMIN_POSTGRES_IMAGE}
+    container_name: foundary-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${ADMIN_PG_DATABASE}
+      POSTGRES_USER: ${ADMIN_PG_USER}
+      POSTGRES_PASSWORD: ${ADMIN_PG_PASSWORD}
+    ports:
+      - "127.0.0.1:${ADMIN_PG_PORT}:5432"
+    volumes:
+      - foundary-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - foundary-net
+
+  foundary-postgres-init:
+    build:
+      context: .
+      dockerfile: docker/admin/Dockerfile
+    image: ${ADMIN_APP_IMAGE}
+    container_name: foundary-postgres-init
+    restart: "no"
+    user: foundary
+    working_dir: /srv/foundary
+    environment: &admin-environment
+      PGHOST: ${ADMIN_PG_HOST}
+      PGPORT: ${ADMIN_PG_INTERNAL_PORT}
+      PGDATABASE: ${ADMIN_PG_DATABASE}
+      PGUSER: ${ADMIN_PG_USER}
+      PGPASSWORD: ${ADMIN_PG_PASSWORD}
+      FOUNDARY_FILES_DIR: ${ADMIN_FILES_DIR}
+      FOUNDARY_MIGRATIONS_DIR: ${ADMIN_MIGRATIONS_DIR}
+      FOUNDARY_STATIC_DIR: ${ADMIN_STATIC_DIR}
+      FOUNDARY_CH_HOST: ${CLICKHOUSE_HOST}
+      FOUNDARY_CH_PORT: ${ADMIN_CH_INTERNAL_PORT}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    command: ["foundary-admin", "migrate"]
+    volumes:
+      - foundary-admin-files:/var/lib/foundary/files
+    depends_on:
+      foundary-postgres:
+        condition: service_healthy
+    networks:
+      - foundary-net
+
+  foundary-admin-api:
+    image: ${ADMIN_APP_IMAGE}
+    build:
+      context: .
+      dockerfile: docker/admin/Dockerfile
+    container_name: foundary-admin-api
+    working_dir: /srv/foundary
+    user: foundary
+    restart: unless-stopped
+    environment: *admin-environment
+    ports:
+      - "127.0.0.1:${ADMIN_HTTP_PORT}:8080"
+    volumes:
+      - foundary-admin-files:/var/lib/foundary/files
+      - foundary-admin-backups:/var/lib/foundary/backups
+    depends_on:
+      foundary-postgres-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      - foundary-net
+
 volumes:
   foundary-clickhouse-data:
+  foundary-postgres-data:
+  foundary-admin-files:
+  foundary-admin-backups:
 
 networks:
   foundary-net:

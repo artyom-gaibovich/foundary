@@ -7,3 +7,8 @@ __pycache__/
 .idea
 .foundary.iml
 foundary.iml
+.local/
+frontend/node_modules/
+frontend/dist/
+*.egg-info/
+.pytest_cache/

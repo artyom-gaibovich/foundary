@@ -1,0 +1,43 @@
+"""Корень сборки приложения: конкретные адаптеры подставляются только здесь."""
+
+from dataclasses import dataclass
+from foundary.common import ApplicationError
+from foundary.resumes.application.accept import AcceptVersionUseCase
+from foundary.resumes.application.read import ReadVersionsUseCase
+from foundary.resumes.infrastructure.postgres import PostgresVersionReader, PostgresVersionWriter
+from foundary.resumes.domain.validation import validate_definition
+from foundary.settings.application.revisions import SaveSettingsUseCase
+from foundary.settings.infrastructure.postgres import PostgresSettingsWriter, PostgresSettingsReader
+from foundary.runs.application.context import SaveSnapshotUseCase, SaveArtifactUseCase, ReadContextUseCase
+from foundary.runs.infrastructure.postgres import PostgresSnapshotWriter, PostgresArtifactWriter, PostgresRunReader
+from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
+from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
+from foundary.demand.application.vacancies import ReadVacanciesUseCase
+from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
+
+
+def validate_settings(kind, revision_id, definition_id, body):
+    if kind != "structure":
+        raise ApplicationError("SETTINGS_KIND_UNSUPPORTED", "Пока доступно сохранение профессиональной структуры.")
+    validate_definition(body)
+    if body["revision_id"] != revision_id or body["definition_id"] != definition_id:
+        raise ApplicationError("REVISION_CONFLICT", "Идентификаторы редакции не совпадают с содержимым.", 409)
+
+
+@dataclass(frozen=True)
+class Services:
+    accept_version: AcceptVersionUseCase
+    read_versions: ReadVersionsUseCase
+    save_settings: SaveSettingsUseCase
+    settings: PostgresSettingsReader
+    save_snapshot: SaveSnapshotUseCase
+    save_artifact: SaveArtifactUseCase
+    read_context: ReadContextUseCase
+    save_file: SaveFileUseCase
+    read_file: ReadFileUseCase
+    read_vacancies: ReadVacanciesUseCase
+
+
+def build_services(db, files_root):
+    settings = PostgresSettingsReader(db)
+    return Services(AcceptVersionUseCase(settings, PostgresVersionWriter(db)), ReadVersionsUseCase(PostgresVersionReader(db)), SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings), settings, SaveSnapshotUseCase(PostgresSnapshotWriter(db)), SaveArtifactUseCase(PostgresArtifactWriter(db)), ReadContextUseCase(PostgresRunReader(db)), SaveFileUseCase(LocalFileWriter(db, files_root)), ReadFileUseCase(LocalFileReader(db, files_root)), ReadVacanciesUseCase(ClickHouseVacancyReader()))
