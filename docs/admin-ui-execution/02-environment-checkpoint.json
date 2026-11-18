@@ -1,0 +1,35 @@
+{
+  "runDate": "2026-11-19",
+  "previousCheckpoint": "01-run-checkpoint.json",
+  "branch": "main",
+  "status": "running_with_environment_blocker",
+  "completedChanges": 1,
+  "currentChange": "add-admin-storage-and-runtime",
+  "currentTask": "FNDR-009",
+  "agent": "/root/change_02",
+  "decisions": [
+    "Пользователь явно разрешил перезапустить Docker Desktop.",
+    "Перезапуск выполнен стандартными командами quit/open, без сброса данных, очистки томов или запуска legacy-init.",
+    "Независимая реализация продолжается; живые проверки остаются открытыми до доступности среды.",
+    "Текущий legacy ClickHouse init содержит TRUNCATE; его требуется исключить из обычного запуска приложения."
+  ],
+  "environmentChecks": {
+    "dockerDesktopProcesses": "приложение, backend и virtualization запущены до перезапуска",
+    "standardQuit": "exit 0",
+    "standardLaunch": "exit 0",
+    "dockerVersionAfterRestart": "HTTP 500 вне песочницы",
+    "dockerPingAfterRestart": "HTTP 500, пустой ответ",
+    "dockerUnversionedVersionAfterRestart": "HTTP 500, пустой ответ",
+    "clickhouseLoopback11123": "connection refused при проверке исполнителем вне песочницы",
+    "postgresLoopback11132": "connection refused при проверке исполнителем вне песочницы",
+    "hostPostgresBinaries": "psql/postgres/initdb отсутствуют",
+    "pythonEnvironment": "/private/tmp/foundary-admin-venv"
+  },
+  "pendingInput": "Пользователю задан вопрос о состоянии/ошибке в окне Docker Desktop после перезапуска.",
+  "blockedVerification": [
+    "Запуск Compose после успешных миграций",
+    "Проверки сохранности, миграций и восстановления на живом PostgreSQL",
+    "Фактический перенос из ClickHouse и сверка до переключения"
+  ],
+  "completionPolicy": "Код, planning artifacts и автономные проверки не заменяют перечисленные живые проверки; зависимый change03 не запускается до завершения02."
+}
