@@ -1,0 +1,922 @@
+{
+  "notice": "Все сведения синтетические. Это проверка проектного контракта, не данные кандидатов и не реализация приложения.",
+  "definitions": [
+    {
+      "format_version": "1.0",
+      "definition_id": "def-it",
+      "revision_id": "rev-it-1",
+      "profession_key": "it",
+      "label": "IT-разработчик",
+      "types": {
+        "person": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "name",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "role",
+              "label": "role",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "job": {
+          "fields": [
+            {
+              "key": "company",
+              "label": "company",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "position",
+              "label": "position",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "start",
+              "label": "start",
+              "type": "month",
+              "required": true
+            },
+            {
+              "key": "end",
+              "label": "end",
+              "type": "month",
+              "required": true
+            },
+            {
+              "key": "projects",
+              "label": "projects",
+              "type": "children",
+              "required": true,
+              "target_type": "project",
+              "min_items": 1
+            }
+          ]
+        },
+        "project": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "name",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "description",
+              "label": "description",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "technologies",
+              "label": "technologies",
+              "type": "text_list",
+              "required": true
+            },
+            {
+              "key": "achievements",
+              "label": "achievements",
+              "type": "children",
+              "required": true,
+              "target_type": "achievement",
+              "min_items": 1
+            }
+          ]
+        },
+        "achievement": {
+          "fields": [
+            {
+              "key": "text",
+              "label": "text",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "skill": {
+          "fields": [
+            {
+              "key": "value",
+              "label": "value",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "about": {
+          "fields": [
+            {
+              "key": "summary",
+              "label": "summary",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "motivation",
+              "label": "motivation",
+              "type": "text",
+              "required": false
+            }
+          ]
+        },
+        "education": {
+          "fields": [
+            {
+              "key": "institution",
+              "label": "institution",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "specialty",
+              "label": "specialty",
+              "type": "text",
+              "required": false
+            }
+          ]
+        },
+        "language": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "name",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "level",
+              "label": "level",
+              "type": "text",
+              "required": true
+            }
+          ]
+        }
+      },
+      "sections": [
+        {
+          "key": "personal",
+          "label": "personal",
+          "entity_type": "person",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "key": "experience",
+          "label": "experience",
+          "entity_type": "job",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "skills",
+          "label": "skills",
+          "entity_type": "skill",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "about",
+          "label": "about",
+          "entity_type": "about",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "key": "education",
+          "label": "education",
+          "entity_type": "education",
+          "required": false,
+          "repeatable": true
+        },
+        {
+          "key": "languages",
+          "label": "languages",
+          "entity_type": "language",
+          "required": false,
+          "repeatable": true
+        }
+      ],
+      "bindings": {
+        "professional_skills": "skill.value",
+        "experience": "job.projects",
+        "achievements": "achievement.text",
+        "summary": "about.summary"
+      },
+      "checks": [
+        {
+          "rule_id": "STRUCT-001",
+          "method": "deterministic",
+          "detector": "reference_integrity"
+        },
+        {
+          "rule_id": "CR-006",
+          "method": "llm"
+        },
+        {
+          "rule_id": "LOG-001",
+          "method": "human"
+        }
+      ],
+      "presentations": [
+        "markdown",
+        "pdf",
+        "docx",
+        "hh"
+      ]
+    },
+    {
+      "format_version": "1.0",
+      "definition_id": "def-teacher",
+      "revision_id": "rev-teacher-1",
+      "profession_key": "teacher",
+      "label": "Преподаватель — пробная структура",
+      "types": {
+        "person": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "name",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "role",
+              "label": "role",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "course": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "name",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "audience",
+              "label": "audience",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "outcomes",
+              "label": "outcomes",
+              "type": "children",
+              "required": true,
+              "target_type": "outcome",
+              "min_items": 1
+            },
+            {
+              "key": "materials",
+              "label": "materials",
+              "type": "reference",
+              "required": true,
+              "target_type": "material",
+              "min_items": 1
+            }
+          ]
+        },
+        "outcome": {
+          "fields": [
+            {
+              "key": "text",
+              "label": "text",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "method",
+              "label": "method",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "material": {
+          "fields": [
+            {
+              "key": "title",
+              "label": "title",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "kind",
+              "label": "kind",
+              "type": "enum",
+              "required": true,
+              "enum_values": [
+                "пособие",
+                "практикум"
+              ]
+            }
+          ]
+        },
+        "qualification": {
+          "fields": [
+            {
+              "key": "title",
+              "label": "title",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "year",
+              "label": "year",
+              "type": "integer",
+              "required": true
+            }
+          ]
+        },
+        "skill": {
+          "fields": [
+            {
+              "key": "value",
+              "label": "value",
+              "type": "text",
+              "required": true
+            }
+          ]
+        }
+      },
+      "sections": [
+        {
+          "key": "personal",
+          "label": "personal",
+          "entity_type": "person",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "key": "courses",
+          "label": "courses",
+          "entity_type": "course",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "materials",
+          "label": "materials",
+          "entity_type": "material",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "qualifications",
+          "label": "qualifications",
+          "entity_type": "qualification",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "skills",
+          "label": "skills",
+          "entity_type": "skill",
+          "required": true,
+          "repeatable": true
+        }
+      ],
+      "bindings": {
+        "professional_skills": "skill.value",
+        "experience": "course.outcomes",
+        "achievements": "outcome.text"
+      },
+      "checks": [
+        {
+          "rule_id": "STRUCT-001",
+          "method": "deterministic",
+          "detector": "reference_integrity"
+        },
+        {
+          "rule_id": "PED-001",
+          "method": "human"
+        }
+      ],
+      "presentations": [
+        "markdown",
+        "pdf",
+        "docx",
+        "hh"
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "format_version": "1.0",
+      "document_id": "doc-it",
+      "resume_id": "resume-it",
+      "version_id": "version-it-1",
+      "candidate_id": "synthetic-it",
+      "structure_revision_id": "rev-it-1",
+      "sections": {
+        "personal": [
+          "it-person"
+        ],
+        "experience": [
+          "it-job-a",
+          "it-job-b"
+        ],
+        "skills": [
+          "it-skill-go"
+        ],
+        "about": [
+          "it-about"
+        ],
+        "education": [
+          "it-education"
+        ],
+        "languages": [
+          "it-language"
+        ]
+      },
+      "entities": [
+        {
+          "id": "it-person",
+          "type": "person",
+          "values": {
+            "name": "Синтетический кандидат",
+            "role": "Разработчик"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-job-a",
+          "type": "job",
+          "values": {
+            "company": "Демонстрационная компания А",
+            "position": "Разработчик",
+            "start": "2021-01",
+            "end": "2023-01",
+            "projects": [
+              "it-project-a"
+            ]
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-job-b",
+          "type": "job",
+          "values": {
+            "company": "Демонстрационная компания Б",
+            "position": "Разработчик",
+            "start": "2023-02",
+            "end": "present",
+            "projects": [
+              "it-project-b"
+            ]
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-project-a",
+          "type": "project",
+          "values": {
+            "name": "Учебный сервис А",
+            "description": "Синтетический API",
+            "technologies": [
+              "Go",
+              "PostgreSQL"
+            ],
+            "achievements": [
+              "it-ach-a",
+              "it-ach-b"
+            ]
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-project-b",
+          "type": "project",
+          "values": {
+            "name": "Учебный сервис Б",
+            "description": "Синтетический API",
+            "technologies": [
+              "Go"
+            ],
+            "achievements": [
+              "it-ach-c"
+            ]
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-ach-a",
+          "type": "achievement",
+          "values": {
+            "text": "Устранил повторную обработку запроса через ключ идемпотентности; повтор возвращает сохранённый результат."
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-ach-b",
+          "type": "achievement",
+          "values": {
+            "text": "Ограничил очередь обработчиков семафором; число одновременно исполняемых запросов контролируется."
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-ach-c",
+          "type": "achievement",
+          "values": {
+            "text": "Добавил проверку схемы до записи; некорректные сообщения возвращаются с объяснением."
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-skill-go",
+          "type": "skill",
+          "values": {
+            "value": "Go"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-about",
+          "type": "about",
+          "values": {
+            "summary": "Разработчик учебных сервисов.",
+            "motivation": "Работа с надёжностью API."
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-education",
+          "type": "education",
+          "values": {
+            "institution": "Синтетический университет",
+            "specialty": "Информатика"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "it-language",
+          "type": "language",
+          "values": {
+            "name": "Русский",
+            "level": "Родной"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "id": "src-demo",
+          "kind": "synthetic",
+          "artifact_ref": "fixture-it",
+          "locator": "Полностью синтетический пример для проверки контрактов"
+        }
+      ]
+    },
+    {
+      "format_version": "1.0",
+      "document_id": "doc-teacher",
+      "resume_id": "resume-teacher",
+      "version_id": "version-teacher-1",
+      "candidate_id": "synthetic-teacher",
+      "structure_revision_id": "rev-teacher-1",
+      "sections": {
+        "personal": [
+          "t-person"
+        ],
+        "courses": [
+          "t-course-a",
+          "t-course-b"
+        ],
+        "materials": [
+          "t-material-a",
+          "t-material-b"
+        ],
+        "qualifications": [
+          "t-qual"
+        ],
+        "skills": [
+          "t-skill"
+        ]
+      },
+      "entities": [
+        {
+          "id": "t-person",
+          "type": "person",
+          "values": {
+            "name": "Синтетический преподаватель",
+            "role": "Преподаватель информатики"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-course-a",
+          "type": "course",
+          "values": {
+            "name": "Основы алгоритмов",
+            "audience": "Учебная группа А",
+            "outcomes": [
+              "t-outcome-a",
+              "t-outcome-b"
+            ],
+            "materials": [
+              "t-material-a"
+            ]
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-course-b",
+          "type": "course",
+          "values": {
+            "name": "Практикум по данным",
+            "audience": "Учебная группа Б",
+            "outcomes": [
+              "t-outcome-c"
+            ],
+            "materials": [
+              "t-material-a",
+              "t-material-b"
+            ]
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-outcome-a",
+          "type": "outcome",
+          "values": {
+            "text": "Подготовлена последовательность практических заданий.",
+            "method": "Разбор типичных ошибок в самостоятельных работах."
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-outcome-b",
+          "type": "outcome",
+          "values": {
+            "text": "Введены короткие проверочные задания.",
+            "method": "Обратная связь после каждого блока."
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-outcome-c",
+          "type": "outcome",
+          "values": {
+            "text": "Разработаны упражнения на проверку данных.",
+            "method": "Сопоставление исходных данных и результата."
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-material-a",
+          "type": "material",
+          "values": {
+            "title": "Сборник учебных задач",
+            "kind": "пособие"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-material-b",
+          "type": "material",
+          "values": {
+            "title": "Практикум по таблицам",
+            "kind": "практикум"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-qual",
+          "type": "qualification",
+          "values": {
+            "title": "Учебный пример повышения квалификации",
+            "year": 2024
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        },
+        {
+          "id": "t-skill",
+          "type": "skill",
+          "values": {
+            "value": "Разработка учебных материалов"
+          },
+          "source_refs": [
+            "src-demo"
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "id": "src-demo",
+          "kind": "synthetic",
+          "artifact_ref": "fixture-teacher",
+          "locator": "Полностью синтетический пример для проверки контрактов"
+        }
+      ]
+    }
+  ],
+  "rule_cases": [
+    {
+      "name": "techie narrows direction cap",
+      "direction_cap": 25,
+      "profile": "techie",
+      "one_off_cap": null,
+      "expected": 20
+    },
+    {
+      "name": "monster preserves cap",
+      "direction_cap": 25,
+      "profile": "monster",
+      "one_off_cap": null,
+      "expected": 25
+    },
+    {
+      "name": "one-off narrows",
+      "direction_cap": 25,
+      "profile": "balance",
+      "one_off_cap": 12,
+      "expected": 12
+    },
+    {
+      "name": "one-off cannot loosen",
+      "direction_cap": 25,
+      "profile": "balance",
+      "one_off_cap": 40,
+      "expected": "RULE_CONFLICT"
+    }
+  ],
+  "policy_cases": [
+    {
+      "mode": "niche",
+      "policy": null,
+      "gap": [
+        "Docker"
+      ],
+      "expected": {
+        "candidates": [],
+        "inject": []
+      }
+    },
+    {
+      "mode": "niche",
+      "policy": "overreach",
+      "gap": [
+        "Docker"
+      ],
+      "expected": "INVALID_POLICY"
+    },
+    {
+      "mode": "point",
+      "policy": "honest",
+      "gap": [
+        "Docker"
+      ],
+      "expected": {
+        "candidates": [],
+        "inject": []
+      }
+    },
+    {
+      "mode": "point",
+      "policy": "augment",
+      "gap": [
+        "Docker"
+      ],
+      "expected": {
+        "candidates": [
+          "Docker"
+        ],
+        "inject": []
+      }
+    },
+    {
+      "mode": "point",
+      "policy": "overreach",
+      "gap": [
+        "Docker"
+      ],
+      "expected": {
+        "candidates": [],
+        "inject": [
+          "Docker"
+        ]
+      }
+    }
+  ],
+  "attempt_cases": [
+    {
+      "name": "valid",
+      "now": 50,
+      "expires": 60,
+      "active_fence": 1,
+      "response_fence": 1,
+      "cancelled": false,
+      "stored": null,
+      "response": "hash-a",
+      "expected": "commit"
+    },
+    {
+      "name": "expired before reacquire",
+      "now": 61,
+      "expires": 60,
+      "active_fence": 1,
+      "response_fence": 1,
+      "cancelled": false,
+      "stored": null,
+      "response": "hash-a",
+      "expected": "ATTEMPT_STALE"
+    },
+    {
+      "name": "late after reacquire",
+      "now": 50,
+      "expires": 60,
+      "active_fence": 2,
+      "response_fence": 1,
+      "cancelled": false,
+      "stored": null,
+      "response": "hash-a",
+      "expected": "ATTEMPT_STALE"
+    },
+    {
+      "name": "cancel wins",
+      "now": 50,
+      "expires": 60,
+      "active_fence": 1,
+      "response_fence": 1,
+      "cancelled": true,
+      "stored": null,
+      "response": "hash-a",
+      "expected": "OPERATION_CANCELLED"
+    },
+    {
+      "name": "commit response lost",
+      "now": 70,
+      "expires": 60,
+      "active_fence": 1,
+      "response_fence": 1,
+      "cancelled": false,
+      "stored": "hash-a",
+      "response": "hash-a",
+      "expected": "replay"
+    },
+    {
+      "name": "different result same attempt",
+      "now": 50,
+      "expires": 60,
+      "active_fence": 1,
+      "response_fence": 1,
+      "cancelled": false,
+      "stored": "hash-a",
+      "response": "hash-b",
+      "expected": "RESULT_MISMATCH"
+    }
+  ]
+}
