@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from foundary.common import ApplicationError, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
 from foundary.resumes.application.read import ReadVersionInput
-from foundary.settings.application.revisions import SaveSettingsInput
+from foundary.settings.application.revisions import SaveSettingsInput, ReadSettingsInput
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput
 from foundary.files.application.artifacts import SaveFileInput, ReadFileInput
 from foundary.demand.application.vacancies import VacancyInput
@@ -98,11 +98,11 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
 
     @app.get("/api/versions")
     def versions():
-        return {"versions": services.read_versions.execute(ReadVersionInput()).versions}
+        return {"versions": json.loads(services.read_versions.execute(ReadVersionInput()).versions_json)}
 
     @app.get("/api/versions/{version_id}")
     def version(version_id: UUID):
-        return services.read_versions.execute(ReadVersionInput(str(version_id))).versions[0]
+        return json.loads(services.read_versions.execute(ReadVersionInput(str(version_id))).versions_json)[0]
 
     @app.post("/api/versions", status_code=201)
     def accept(body: VersionBody):
@@ -114,11 +114,11 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
 
     @app.get("/api/settings/revisions/{revision_id}")
     def settings(revision_id: UUID):
-        return services.settings.get(str(revision_id))
+        return json.loads(services.read_settings.execute(ReadSettingsInput(str(revision_id))).content_json)
 
     @app.get("/api/settings/{definition_id}/history")
     def settings_history(definition_id: UUID):
-        return {"revisions": services.settings.history(str(definition_id))}
+        return {"revisions": json.loads(services.read_settings.execute(ReadSettingsInput(str(definition_id), True)).content_json)}
 
     @app.post("/api/runs/snapshots", status_code=201)
     def snapshot(body: SnapshotBody):
@@ -130,7 +130,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
 
     @app.get("/api/runs/snapshots/{snapshot_id}")
     def context(snapshot_id: UUID):
-        return services.read_context.execute(ReadContextInput(str(snapshot_id))).context
+        return json.loads(services.read_context.execute(ReadContextInput(str(snapshot_id))).context_json)
 
     @app.post("/api/files", status_code=201)
     def save_file(body: FileBody):
@@ -148,7 +148,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
 
     @app.get("/api/vacancies")
     def vacancies(limit: int = Query(30, ge=1, le=100)):
-        return {"vacancies": services.read_vacancies.execute(VacancyInput(limit)).vacancies}
+        return {"vacancies": json.loads(services.read_vacancies.execute(VacancyInput(limit)).vacancies_json)}
 
     if static_dir:
         root = Path(static_dir).resolve()

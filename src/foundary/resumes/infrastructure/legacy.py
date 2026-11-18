@@ -1,9 +1,8 @@
 """Обратимое отображение строк старого резюме в профессиональный документ."""
 
-from collections import defaultdict
 from uuid import uuid4
 from psycopg.types.json import Jsonb
-from foundary.common import checksum
+from foundary.common import checksum, canonical
 from foundary.resumes.domain.validation import validate_document
 from foundary.storage.legacy import CATALOG, source_key
 
@@ -36,7 +35,12 @@ def legacy_definition(definition_id, revision_id):
     return {"format_version": "1.0", "definition_id": definition_id, "revision_id": revision_id, "profession_key": "legacy_it", "label": "Перенесённое IT-резюме: исходные поля", "types": types, "sections": sections, "bindings": {"professional_skills": "skill.skill", "achievements": "project_achievement.text", "experience": "experience.projects", "summary": "resume.about_summary"}, "checks": [{"rule_id": "STRUCT-001", "method": "deterministic", "detector": "reference_integrity"}], "presentations": ["markdown", "pdf", "docx", "hh"]}
 
 
-def build_document(head, data, mapping, definition):
+def resume_group(head):
+    # Точное, явно документированное правило без догадок о синонимах целей.
+    return canonical([head["candidate_slug"], head["variant"], head["target_role"]])
+
+
+def build_document(head, data, mapping, definition, resume_id, *, document_id=None):
     rid = head["id"]
     chosen = {"resume.resume": [head]}
     for table in TABLES:
@@ -65,9 +69,47 @@ def build_document(head, data, mapping, definition):
                 sections[table.split(".")[1]].append(eid)
     candidate_id = mapping["resume.candidate", source_key("resume.candidate", {"slug": head["candidate_slug"]})]
     version_id = mapping["resume.resume", source_key("resume.resume", head)]
-    document = {"format_version": "1.0", "document_id": str(uuid4()), "resume_id": candidate_id, "candidate_id": candidate_id, "version_id": version_id, "structure_revision_id": definition["revision_id"], "sections": sections, "entities": entities, "sources": sources}
+    document = {"format_version": "1.0", "document_id": document_id or str(uuid4()), "resume_id": resume_id, "candidate_id": candidate_id, "version_id": version_id, "structure_revision_id": definition["revision_id"], "sections": sections, "entities": entities, "sources": sources}
     validate_document(definition, document)
     return document
+
+
+def verify_projection(head, data, mapping, definition, document, resume_id):
+    """Независимая сверка исходных полей; обе сохранённые копии не служат эталоном."""
+    issues = []
+    try:
+        validate_document(definition, document)
+    except Exception:
+        return [{"code": "projection_document_invalid"}]
+    actual = {e["id"]: e for e in document["entities"]}
+    expected = build_document(head, data, mapping, definition, resume_id, document_id=document["document_id"])
+    if expected != document:
+        issues.append({"code": "projection_order_or_identity_mismatch"})
+    # Покрытие проверяется отдельно от build_document: каждый исходный скаляр,
+    # включая пустую строку/ноль/false, обязан присутствовать в принятом документе.
+    rid = head["id"]
+    experience = {r["id"] for r in data["resume.experience"] if r["resume_id"] == rid}
+    projects = {r["id"] for r in data["resume.project"] if r["experience_id"] in experience}
+    covered = set()
+    for table in TABLES:
+        for row in data[table]:
+            belongs = (table == "resume.resume" and row["id"] == rid) or (row.get("resume_id") == rid) or (table == "resume.project" and row["experience_id"] in experience) or (table in {"resume.project_achievement", "resume.project_technology"} and row["project_id"] in projects)
+            if not belongs:
+                continue
+            eid = mapping[table, source_key(table, row)]
+            covered.add(eid)
+            entity = actual.get(eid)
+            if not entity:
+                issues.append({"code": "projection_row_missing", "table": table})
+                continue
+            for field, value in row.items():
+                # NULL отсутствует в профессиональном документе и сохраняется
+                # точно в source_body; verify дополнительно сравнивает source_body.
+                if (value is None and field in entity["values"]) or (value is not None and (field not in entity["values"] or entity["values"][field] != value)):
+                    issues.append({"code": "projection_field_mismatch", "table": table, "field": field})
+    if covered != set(actual):
+        issues.append({"code": "projection_entity_set_mismatch"})
+    return issues
 
 
 def materialize_documents(db, data):
@@ -82,7 +124,10 @@ def materialize_documents(db, data):
             key = source_key("resume.resume", head)
             if conn.execute("SELECT 1 FROM legacy_documents WHERE source_table='resume.resume' AND source_key=%s", (key,)).fetchone():
                 continue
-            document = build_document(head, data, mapping, definition)
+            group = resume_group(head)
+            conn.execute("INSERT INTO legacy_resume_groups(source_group,resume_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (group, str(uuid4())))
+            resume_id = str(conn.execute("SELECT resume_id FROM legacy_resume_groups WHERE source_group=%s", (group,)).fetchone()["resume_id"])
+            document = build_document(head, data, mapping, definition, resume_id)
             conn.execute("INSERT INTO resume_versions(version_id,resume_id,candidate_id,structure_revision_id,body,checksum,actor,reason) VALUES (%s,%s,%s,%s,%s,%s,'migration','Перенос без изменения исходного содержания')", (document["version_id"], document["resume_id"], document["candidate_id"], document["structure_revision_id"], Jsonb(document), checksum(document)))
             conn.execute("INSERT INTO legacy_documents(source_table,source_key,version_id,canonical_body) VALUES ('resume.resume',%s,%s,%s)", (key, document["version_id"], Jsonb(document)))
     return len(data["resume.resume"])

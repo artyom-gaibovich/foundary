@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from typing import Protocol
+from foundary.common import view_json
 
 
 class VersionReadRepository(Protocol):
@@ -16,7 +17,7 @@ class ReadVersionInput:
 
 @dataclass(frozen=True)
 class ReadVersionOutput:
-    versions: tuple[dict, ...]
+    versions_json: str
 
 
 class ReadVersionsUseCase:
@@ -24,4 +25,4 @@ class ReadVersionsUseCase:
         self.versions = versions
 
     def execute(self, value: ReadVersionInput) -> ReadVersionOutput:
-        return ReadVersionOutput(tuple([self.versions.get(value.version_id)] if value.version_id else self.versions.list()))
+        return ReadVersionOutput(view_json([self.versions.get(value.version_id)] if value.version_id else self.versions.list()))

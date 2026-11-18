@@ -6,7 +6,7 @@ from foundary.resumes.application.accept import AcceptVersionUseCase
 from foundary.resumes.application.read import ReadVersionsUseCase
 from foundary.resumes.infrastructure.postgres import PostgresVersionReader, PostgresVersionWriter
 from foundary.resumes.domain.validation import validate_definition
-from foundary.settings.application.revisions import SaveSettingsUseCase
+from foundary.settings.application.revisions import SaveSettingsUseCase, ReadSettingsUseCase
 from foundary.settings.infrastructure.postgres import PostgresSettingsWriter, PostgresSettingsReader
 from foundary.runs.application.context import SaveSnapshotUseCase, SaveArtifactUseCase, ReadContextUseCase
 from foundary.runs.infrastructure.postgres import PostgresSnapshotWriter, PostgresArtifactWriter, PostgresRunReader
@@ -29,7 +29,7 @@ class Services:
     accept_version: AcceptVersionUseCase
     read_versions: ReadVersionsUseCase
     save_settings: SaveSettingsUseCase
-    settings: PostgresSettingsReader
+    read_settings: ReadSettingsUseCase
     save_snapshot: SaveSnapshotUseCase
     save_artifact: SaveArtifactUseCase
     read_context: ReadContextUseCase
@@ -40,4 +40,5 @@ class Services:
 
 def build_services(db, files_root):
     settings = PostgresSettingsReader(db)
-    return Services(AcceptVersionUseCase(settings, PostgresVersionWriter(db)), ReadVersionsUseCase(PostgresVersionReader(db)), SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings), settings, SaveSnapshotUseCase(PostgresSnapshotWriter(db)), SaveArtifactUseCase(PostgresArtifactWriter(db)), ReadContextUseCase(PostgresRunReader(db)), SaveFileUseCase(LocalFileWriter(db, files_root)), ReadFileUseCase(LocalFileReader(db, files_root)), ReadVacanciesUseCase(ClickHouseVacancyReader()))
+    reader = PostgresVersionReader(db)
+    return Services(AcceptVersionUseCase(settings, PostgresVersionWriter(db), reader), ReadVersionsUseCase(reader), SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings), ReadSettingsUseCase(settings), SaveSnapshotUseCase(PostgresSnapshotWriter(db)), SaveArtifactUseCase(PostgresArtifactWriter(db)), ReadContextUseCase(PostgresRunReader(db)), SaveFileUseCase(LocalFileWriter(db, files_root)), ReadFileUseCase(LocalFileReader(db, files_root)), ReadVacanciesUseCase(ClickHouseVacancyReader()))

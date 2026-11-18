@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 import json
-from foundary.common import Audit, canonical, checksum, require_uuid
+from foundary.common import Audit, canonical, checksum, require_uuid, view_json
 from foundary.settings.domain.revision import SettingsRevision, SettingsWriteRepository
 
 
@@ -39,3 +39,23 @@ class SaveSettingsUseCase:
         self.validate(value.kind, value.revision_id, value.definition_id, body)
         self.revisions.append(SettingsRevision(value.revision_id, value.definition_id, value.kind, canonical(body), checksum(body), Audit(value.actor, value.reason), value.restored_from))
         return SaveSettingsOutput(value.revision_id)
+
+
+@dataclass(frozen=True)
+class ReadSettingsInput:
+    id: str
+    history: bool = False
+
+
+@dataclass(frozen=True)
+class ReadSettingsOutput:
+    content_json: str
+
+
+class ReadSettingsUseCase:
+    def __init__(self, revisions: SettingsReadRepository):
+        self.revisions = revisions
+
+    def execute(self, value: ReadSettingsInput) -> ReadSettingsOutput:
+        result = self.revisions.history(value.id) if value.history else self.revisions.get(value.id)
+        return ReadSettingsOutput(view_json(result))

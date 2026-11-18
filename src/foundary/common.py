@@ -24,6 +24,11 @@ def new_id() -> str:
     return str(uuid4())
 
 
+def view_json(value) -> str:
+    """Неизменяемая сериализованная модель чтения с датами и UUID."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
+
+
 def require_uuid(value: str) -> None:
     try:
         parsed = UUID(value)

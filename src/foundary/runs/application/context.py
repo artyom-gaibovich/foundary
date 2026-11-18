@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 import json
+from foundary.common import view_json
 from foundary.runs.domain.snapshot import SnapshotWriteRepository, ArtifactWriteRepository, create_snapshot, create_artifact
 
 
@@ -62,7 +63,7 @@ class ReadContextInput:
 
 @dataclass(frozen=True)
 class ReadContextOutput:
-    context: dict
+    context_json: str
 
 
 class ReadContextUseCase:
@@ -70,4 +71,4 @@ class ReadContextUseCase:
         self.runs = runs
 
     def execute(self, value: ReadContextInput) -> ReadContextOutput:
-        return ReadContextOutput(self.runs.context(value.snapshot_id))
+        return ReadContextOutput(view_json(self.runs.context(value.snapshot_id)))

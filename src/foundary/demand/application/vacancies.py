@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from typing import Protocol
+from foundary.common import view_json
 
 
 class VacancyReadRepository(Protocol):
@@ -15,7 +16,7 @@ class VacancyInput:
 
 @dataclass(frozen=True)
 class VacancyOutput:
-    vacancies: tuple[dict, ...]
+    vacancies_json: str
 
 
 class ReadVacanciesUseCase:
@@ -23,4 +24,4 @@ class ReadVacanciesUseCase:
         self.vacancies = vacancies
 
     def execute(self, value: VacancyInput) -> VacancyOutput:
-        return VacancyOutput(tuple(self.vacancies.list(min(max(value.limit, 1), 100))))
+        return VacancyOutput(view_json(self.vacancies.list(min(max(value.limit, 1), 100))))

@@ -2,9 +2,8 @@
 
 from dataclasses import dataclass
 from typing import Protocol
-import hashlib
-from foundary.common import ApplicationError, canonical, new_id
-from foundary.files.domain.artifact import FileArtifact, FileWriteRepository
+from foundary.common import view_json
+from foundary.files.domain.artifact import FileWriteRepository, create_file
 
 
 class FileReadRepository(Protocol):
@@ -32,19 +31,9 @@ class SaveFileUseCase:
         self.files = files
 
     def execute(self, value: SaveFileInput) -> SaveFileOutput:
-        if len(value.content) > 10 * 1024 * 1024:
-            raise ApplicationError("FILE_TOO_LARGE", "Размер файла превышает 10 MiB.", 413)
-        if not value.original_name or len(value.original_name) > 512:
-            raise ApplicationError("FILE_NAME_INVALID", "Проверьте имя исходного файла.")
-        import json
-        provenance = json.loads(value.provenance_json)
-        if not isinstance(provenance, dict) or not provenance.get("kind"):
-            raise ApplicationError("PROVENANCE_REQUIRED", "Укажите происхождение файла.")
-        artifact_id = new_id()
-        digest = hashlib.sha256(value.content).hexdigest()
-        artifact = FileArtifact(artifact_id, artifact_id, value.original_name, value.media_type, len(value.content), digest, canonical(provenance), value.version_id, value.snapshot_id)
+        artifact = create_file(value.content, value.original_name, value.media_type, value.provenance_json, value.version_id, value.snapshot_id)
         self.files.append(artifact, value.content)
-        return SaveFileOutput(artifact_id, digest)
+        return SaveFileOutput(artifact.artifact_id, artifact.checksum)
 
 
 @dataclass(frozen=True)
@@ -54,7 +43,7 @@ class ReadFileInput:
 
 @dataclass(frozen=True)
 class ReadFileOutput:
-    metadata: dict
+    metadata_json: str
     content: bytes
 
 
@@ -64,4 +53,4 @@ class ReadFileUseCase:
 
     def execute(self, value: ReadFileInput) -> ReadFileOutput:
         meta, content = self.files.read(value.artifact_id)
-        return ReadFileOutput(meta, content)
+        return ReadFileOutput(view_json(meta), content)

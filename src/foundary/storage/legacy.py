@@ -91,7 +91,8 @@ def analyze(data):
     for table in sorted(data):
         rows = sorted(data[table], key=canonical)
         tables[table] = {"count": len(rows), "checksum": checksum(rows), "null_values": sum(v is None for r in rows for v in r.values())}
-    report = {"format_version": "1.0", "tables": tables, "rows": len(index), "links": len(links), "issues": issues, "source_hash": checksum(tables)}
+    groups = {canonical([r["candidate_slug"], r["variant"], r["target_role"]]) for r in data["resume.resume"]}
+    report = {"format_version": "1.0", "tables": tables, "rows": len(index), "links": len(links), "issues": issues, "source_hash": checksum(tables), "resume_groups": len(groups), "grouping_policy": "exact_candidate_slug_variant_target_role; null_and_empty_distinct; no_semantic_merging"}
     return report, index, links
 
 
@@ -117,6 +118,7 @@ def copy_rows(db, data, *, stop_after=None):
 
 
 def verify(db, data):
+    from foundary.resumes.infrastructure.legacy import verify_projection, resume_group
     report, index, links = analyze(data)
     issues = list(report["issues"])
     with db.connection() as conn:
@@ -124,6 +126,8 @@ def verify(db, data):
         stored_links = conn.execute("SELECT source_table,source_key,field,target_table,target_key FROM legacy_links").fetchall()
         documents = conn.execute("SELECT source_table,source_key,version_id,canonical_body FROM legacy_documents").fetchall()
         versions = {str(r["version_id"]): r for r in conn.execute("SELECT version_id,body,checksum FROM resume_versions").fetchall()}
+        definitions = {str(r["revision_id"]): r["body"] for r in conn.execute("SELECT revision_id,body FROM settings_revisions").fetchall()}
+        groups = {r["source_group"]: str(r["resume_id"]) for r in conn.execute("SELECT source_group,resume_id FROM legacy_resume_groups").fetchall()}
     stored_index = {(r["source_table"], r["source_key"]): r for r in stored}
     if set(stored_index) != set(index):
         issues.append({"code": "row_set_mismatch"})
@@ -143,6 +147,15 @@ def verify(db, data):
             issues.append({"code": "document_checksum_mismatch", "key_hash": checksum(key[1])})
         elif mapping["canonical_body"] != version["body"]:
             issues.append({"code": "document_content_mismatch", "key_hash": checksum(key[1])})
+        else:
+            body = version["body"]
+            definition = definitions.get(body["structure_revision_id"])
+            head = index.get(key)
+            target_ids = {k: str(r["target_id"]) for k, r in stored_index.items()}
+            if not definition or not head or resume_group(head) not in groups:
+                issues.append({"code": "projection_context_missing", "key_hash": checksum(key[1])})
+            else:
+                issues.extend(verify_projection(head, data, target_ids, definition, body, groups[resume_group(head)]))
     report.update(issues=issues, verified=not issues, mapped_documents=len(mapped), mapped_identifiers=len(stored))
     report["report_hash"] = checksum(report)
     return report
@@ -151,7 +164,7 @@ def verify(db, data):
 def cutover(db, source, expected_report_hash, *, source_quiesced=False):
     if not source_quiesced:
         raise ApplicationError("SOURCE_NOT_QUIESCED", "Подтвердите остановку старых прикладных записей перед переключением.", 409)
-    with db.connection(write=True, cutover=False) as conn:
+    with db.connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
         report = verify(db, source.read())
         if not report["verified"] or report["report_hash"] != expected_report_hash:
