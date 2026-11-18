@@ -6,6 +6,7 @@
 
 import copy
 import datetime
+import hashlib
 import json
 from pathlib import Path
 
@@ -209,6 +210,23 @@ def main():
         for case in EXAMPLES[group]:
             require(evaluate(case) == case["expected"], str(case))
         print(f"PASS: {group}: {len(EXAMPLES[group])} случаев")
+    def digest(value):
+        canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    snapshot = {"document": copy.deepcopy(it), "rules": [{"id": "EV-002", "statement": "Факты истории неизменны"}],
+                "executor": {"kind": "codex_host_runner", "model": "synthetic-model"}}
+    snapshot_hash = digest(snapshot)
+    plan_body = {"plan_id": "plan-demo", "snapshot_hash": snapshot_hash, "placements": [{"target": "it-ach-a", "term": "Go"}]}
+    approval_hash = digest({"snapshot_hash": snapshot_hash, "plan_body": plan_body})
+    index = [{"kind": "plan", "checksum": digest(plan_body)}]
+    index.append({"kind": "late-report", "snapshot_hash": snapshot_hash, "checksum": digest({"status": "pass"})})
+    require(snapshot_hash == digest(snapshot), "late report changed snapshot")
+    require(approval_hash == digest({"snapshot_hash": digest(snapshot), "plan_body": plan_body}), "late report changed approval")
+    changed = copy.deepcopy(plan_body)
+    changed["placements"][0]["term"] = "PostgreSQL"
+    require(approval_hash != digest({"snapshot_hash": snapshot_hash, "plan_body": changed}), "plan edit did not stale approval")
+    print("PASS: поздний отчёт не меняет снимок/подтверждение; правка плана меняет hash")
     print("Это проверка проектных примеров, без БД, провайдера и реализации API.")
 
 
