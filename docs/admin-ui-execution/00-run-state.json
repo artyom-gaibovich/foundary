@@ -1,0 +1,34 @@
+{
+  "runDate": "2026-11-19",
+  "source": "docs/admin-ui-openspec-roadmap.md",
+  "branch": "main",
+  "baselineCommit": "5332c29",
+  "status": "running",
+  "completedChanges": 0,
+  "currentChange": "define-admin-contracts-and-ux",
+  "decisions": [
+    "Пользователь разрешил отдельного исполнителя на каждый change без наследования диалога.",
+    "Пользователь уточнил работу прямо в main вместо develop; создавать рабочую ветку не требуется.",
+    "Пользователь разрешил чтение последних коммитов и подтвердил FNDR-007…019.",
+    "FNDR-007 фиксирует исходные 69 planning-файлов; FNDR-008…019 соответствуют changes 01…12.",
+    "Промежуточные коммиты одного change используют его идентификатор для соблюдения GIT-020.",
+    "Изменения исполняются строго последовательно; переход после проверки фактического результата.",
+    "Архивирование, push и реальная внешняя публикация этим проходом не выполняются.",
+    "Файл .DS_Store исключён из коммитов; исходные данные и секреты не включаются в отчёты."
+  ],
+  "changes": [
+    {"order": 1, "name": "define-admin-contracts-and-ux", "task": "FNDR-008", "dependencies": [], "status": "running", "agent": "/root/change_01"},
+    {"order": 2, "name": "add-admin-storage-and-runtime", "task": "FNDR-009", "dependencies": [1], "status": "pending"},
+    {"order": 3, "name": "add-profession-settings-and-rule-editor", "task": "FNDR-010", "dependencies": [1, 2], "status": "pending"},
+    {"order": 4, "name": "add-durable-operation-execution", "task": "FNDR-011", "dependencies": [1, 2], "status": "pending"},
+    {"order": 5, "name": "add-model-connections-and-codex-runner", "task": "FNDR-012", "dependencies": [1, 2, 4], "status": "pending"},
+    {"order": 6, "name": "add-profession-design-assistant", "task": "FNDR-013", "dependencies": [3, 5], "status": "pending"},
+    {"order": 7, "name": "add-resume-import-and-review", "task": "FNDR-014", "dependencies": [3, 5], "status": "pending"},
+    {"order": 8, "name": "add-vacancy-demand-workspace", "task": "FNDR-015", "dependencies": [1, 2], "status": "pending"},
+    {"order": 9, "name": "add-reviewed-resume-adaptation", "task": "FNDR-016", "dependencies": [3, 5, 7, 8], "status": "pending"},
+    {"order": 10, "name": "add-resume-export-formats", "task": "FNDR-017", "dependencies": [9], "status": "pending"},
+    {"order": 11, "name": "add-employer-workflows-and-hh-publication", "task": "FNDR-018", "dependencies": [9], "status": "pending"},
+    {"order": 12, "name": "verify-admin-end-to-end", "task": "FNDR-019", "dependencies": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "status": "pending"}
+  ],
+  "checkpointPolicy": "Последующие состояния сохраняются отдельными файлами с возрастающим номером; исходный снимок не выдаётся за актуальный после следующего checkpoint."
+}
