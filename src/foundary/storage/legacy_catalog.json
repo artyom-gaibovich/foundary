@@ -1,0 +1,630 @@
+{
+  "rules.category": {
+    "fields": {
+      "id": "String",
+      "name": "String",
+      "purpose": "String",
+      "kind": "Enum8('validation'",
+      "role_agnostic": "Bool",
+      "provenance": "Nullable(String)"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "rules.category_severity": {
+    "fields": {
+      "category_id": "String",
+      "level": "Enum8('blocker'",
+      "position": "Int32"
+    },
+    "keys": [
+      "category_id",
+      "position"
+    ]
+  },
+  "rules.rule": {
+    "fields": {
+      "id": "String",
+      "category_id": "String",
+      "severity": "Enum8('blocker'",
+      "check_method": "Enum8('deterministic'",
+      "statement": "String",
+      "rationale": "Nullable(String)",
+      "detector": "Nullable(String)",
+      "example_bad": "Nullable(String)",
+      "example_good": "Nullable(String)",
+      "ord": "Int32"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "rules.rule_applies_role": {
+    "fields": {
+      "rule_id": "String",
+      "role": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "rule_id",
+      "position"
+    ]
+  },
+  "rules.rule_applies_seniority": {
+    "fields": {
+      "rule_id": "String",
+      "seniority": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "rule_id",
+      "position"
+    ]
+  },
+  "rules.rule_applies_section": {
+    "fields": {
+      "rule_id": "String",
+      "section": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "rule_id",
+      "position"
+    ]
+  },
+  "rules.rule_applies_platform": {
+    "fields": {
+      "rule_id": "String",
+      "platform": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "rule_id",
+      "position"
+    ]
+  },
+  "rules.role": {
+    "fields": {
+      "id": "String",
+      "name": "String"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "rules.role_pack": {
+    "fields": {
+      "id": "UInt64",
+      "role_id": "String",
+      "pack_key": "String",
+      "name": "String",
+      "seniority": "String",
+      "experience": "Nullable(String)",
+      "description": "Nullable(String)",
+      "positioning": "Nullable(String)"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "rules.role_pack_stack": {
+    "fields": {
+      "pack_id": "UInt64",
+      "stack_group": "String",
+      "item": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "pack_id",
+      "stack_group",
+      "position"
+    ]
+  },
+  "rules.role_pack_archetype": {
+    "fields": {
+      "pack_id": "UInt64",
+      "text": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "pack_id",
+      "position"
+    ]
+  },
+  "rules.role_pack_specific": {
+    "fields": {
+      "pack_id": "UInt64",
+      "text": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "pack_id",
+      "position"
+    ]
+  },
+  "rules.role_pack_red_flag": {
+    "fields": {
+      "pack_id": "UInt64",
+      "text": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "pack_id",
+      "position"
+    ]
+  },
+  "rules.role_pack_about_example": {
+    "fields": {
+      "pack_id": "UInt64",
+      "bad": "Nullable(String)",
+      "good": "Nullable(String)",
+      "position": "Int32"
+    },
+    "keys": [
+      "pack_id",
+      "position"
+    ]
+  },
+  "rules.changelog": {
+    "fields": {
+      "id": "UInt64",
+      "entity_type": "Enum8('category'",
+      "entity_key": "String",
+      "version": "String",
+      "released_on": "Nullable(Date)",
+      "task": "Nullable(String)",
+      "agent": "Nullable(String)",
+      "model": "Nullable(String)",
+      "changes": "Nullable(String)",
+      "seq": "Int32"
+    },
+    "keys": [
+      "entity_type",
+      "entity_key",
+      "seq"
+    ]
+  },
+  "resume.candidate": {
+    "fields": {
+      "slug": "String",
+      "full_name": "String"
+    },
+    "keys": [
+      "slug"
+    ]
+  },
+  "resume.resume": {
+    "fields": {
+      "id": "UInt64",
+      "candidate_slug": "String",
+      "version_label": "String",
+      "variant": "Nullable(String)",
+      "schema_version": "Nullable(String)",
+      "source_format": "Nullable(String)",
+      "parsed_at": "Nullable(DateTime64(6,",
+      "target_role": "Nullable(String)",
+      "full_name": "String",
+      "gender": "Nullable(String)",
+      "age": "Nullable(Int32)",
+      "birth_date": "Nullable(Date)",
+      "phone": "Nullable(String)",
+      "email": "Nullable(String)",
+      "telegram": "Nullable(String)",
+      "city": "Nullable(String)",
+      "metro": "Nullable(String)",
+      "citizenship": "Nullable(String)",
+      "work_permit": "Nullable(String)",
+      "relocation": "Nullable(String)",
+      "business_trips": "Nullable(String)",
+      "desired_title": "Nullable(String)",
+      "desired_work_format": "Nullable(String)",
+      "desired_commute_time": "Nullable(String)",
+      "about_summary": "Nullable(String)",
+      "about_motivation": "Nullable(String)",
+      "about_extra_contacts": "Nullable(String)"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "resume.contact_other": {
+    "fields": {
+      "resume_id": "UInt64",
+      "value": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "resume_id",
+      "position"
+    ]
+  },
+  "resume.resume_specialization": {
+    "fields": {
+      "resume_id": "UInt64",
+      "value": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "resume_id",
+      "position"
+    ]
+  },
+  "resume.resume_employment_type": {
+    "fields": {
+      "resume_id": "UInt64",
+      "value": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "resume_id",
+      "position"
+    ]
+  },
+  "resume.experience": {
+    "fields": {
+      "id": "UInt64",
+      "resume_id": "UInt64",
+      "company": "String",
+      "industry": "Nullable(String)",
+      "period_start": "Nullable(String)",
+      "period_end": "Nullable(String)",
+      "duration_months": "Nullable(Int32)",
+      "position": "Nullable(String)",
+      "ord": "Int32"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "resume.project": {
+    "fields": {
+      "id": "UInt64",
+      "experience_id": "UInt64",
+      "name": "Nullable(String)",
+      "description": "Nullable(String)",
+      "contractor": "Nullable(String)",
+      "ord": "Int32"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "resume.project_achievement": {
+    "fields": {
+      "project_id": "UInt64",
+      "text": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "project_id",
+      "position"
+    ]
+  },
+  "resume.project_technology": {
+    "fields": {
+      "project_id": "UInt64",
+      "technology": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "project_id",
+      "position"
+    ]
+  },
+  "resume.education": {
+    "fields": {
+      "id": "UInt64",
+      "resume_id": "UInt64",
+      "level": "Nullable(String)",
+      "institution": "String",
+      "graduation_year": "Nullable(Int32)",
+      "specialty": "Nullable(String)",
+      "ord": "Int32"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "resume.language": {
+    "fields": {
+      "resume_id": "UInt64",
+      "language": "String",
+      "level": "Nullable(String)",
+      "position": "Int32"
+    },
+    "keys": [
+      "resume_id",
+      "position"
+    ]
+  },
+  "resume.skill": {
+    "fields": {
+      "resume_id": "UInt64",
+      "skill": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "resume_id",
+      "position"
+    ]
+  },
+  "analysis.resume_review": {
+    "fields": {
+      "id": "UInt64",
+      "resume_version": "String",
+      "candidate_slug": "String",
+      "target_role": "Nullable(String)",
+      "rules": "Nullable(String)",
+      "generated_at": "DateTime64(6,",
+      "overall_prelim": "Nullable(String)",
+      "achievements_total": "Int32",
+      "hollow_achievements": "Int32",
+      "thin_achievements": "Int32",
+      "hollow_ratio": "Float64",
+      "low_depth_ratio": "Float64",
+      "cross_job_similarity_avg": "Float64",
+      "gate_proceed": "Bool",
+      "gate_reason": "Nullable(String)"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "analysis.review_achievement": {
+    "fields": {
+      "review_id": "UInt64",
+      "experience_position": "Int32",
+      "company": "Nullable(String)",
+      "project_position": "Int32",
+      "project_name": "Nullable(String)",
+      "position": "Int32",
+      "quote": "String",
+      "specificity": "Int32",
+      "has_metric": "Bool",
+      "has_methodology": "Bool",
+      "universal_consequence": "Bool",
+      "generic_cliche": "Bool",
+      "verdict_prelim": "Enum8('specific'",
+      "llm_verdict": "Nullable(String)"
+    },
+    "keys": [
+      "review_id",
+      "experience_position",
+      "project_position",
+      "position"
+    ]
+  },
+  "analysis.review_finding": {
+    "fields": {
+      "review_id": "UInt64",
+      "section": "String",
+      "rule": "Nullable(String)",
+      "severity": "Nullable(String)",
+      "text": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "review_id",
+      "position"
+    ]
+  },
+  "analysis.review_cross_job_pair": {
+    "fields": {
+      "review_id": "UInt64",
+      "position": "Int32",
+      "similarity": "Float64"
+    },
+    "keys": [
+      "review_id",
+      "position"
+    ]
+  },
+  "analysis.review_duplicate_skill_group": {
+    "fields": {
+      "review_id": "UInt64",
+      "group_no": "Int32",
+      "skill": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "review_id",
+      "group_no",
+      "position"
+    ]
+  },
+  "analysis.adapt_plan": {
+    "fields": {
+      "id": "UInt64",
+      "resume_version": "String",
+      "result_version": "Nullable(String)",
+      "candidate_slug": "String",
+      "mode": "Enum8('niche'",
+      "fidelity": "Nullable(String)",
+      "profile": "Nullable(String)",
+      "cap": "Nullable(Int32)",
+      "target_role": "Nullable(String)",
+      "generated_at": "DateTime64(6,",
+      "source_ref": "Nullable(String)",
+      "skills_pct_weighted": "Float64",
+      "overall_pct": "Nullable(Float64)",
+      "skills_covered": "Int32",
+      "skills_gap": "Int32",
+      "channel2_covered": "Int32",
+      "gap_total": "Int32"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "analysis.adapt_term": {
+    "fields": {
+      "plan_id": "UInt64",
+      "channel": "UInt8",
+      "term": "String",
+      "df_pct": "Nullable(Float64)",
+      "raw": "Nullable(String)",
+      "covered": "Bool",
+      "source": "Nullable(String)",
+      "position": "Int32"
+    },
+    "keys": [
+      "plan_id",
+      "channel",
+      "position"
+    ]
+  },
+  "analysis.adapt_gap": {
+    "fields": {
+      "plan_id": "UInt64",
+      "term": "String",
+      "df_pct": "Nullable(Float64)",
+      "source": "Nullable(String)",
+      "channel": "Nullable(UInt8)",
+      "position": "Int32"
+    },
+    "keys": [
+      "plan_id",
+      "position"
+    ]
+  },
+  "analysis.adapt_plan_rule": {
+    "fields": {
+      "plan_id": "UInt64",
+      "rule_id": "String",
+      "category_id": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "plan_id",
+      "position"
+    ]
+  },
+  "analysis.reject_analysis": {
+    "fields": {
+      "id": "UInt64",
+      "resume_version": "String",
+      "candidate_slug": "String",
+      "vacancy_id": "Nullable(String)",
+      "vacancy_title": "Nullable(String)",
+      "employer": "Nullable(String)",
+      "target_role": "Nullable(String)",
+      "generated_at": "DateTime64(6,",
+      "mode": "Nullable(String)",
+      "rejection_source": "Nullable(String)",
+      "rejection_class": "Nullable(String)",
+      "carries_cause": "Bool",
+      "skills_pct": "Float64",
+      "overall_pct": "Float64",
+      "skills_covered": "Int32",
+      "skills_gap": "Int32",
+      "channel2_covered": "Int32",
+      "gap_total": "Int32",
+      "gate_reconstructed": "Bool",
+      "gate_note": "Nullable(String)"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "analysis.reject_hypothesis": {
+    "fields": {
+      "reject_id": "UInt64",
+      "hyp_id": "String",
+      "source": "Nullable(String)",
+      "class": "Nullable(String)",
+      "statement": "String",
+      "signal": "Nullable(String)",
+      "terms_json": "Nullable(String)",
+      "prelim_score": "Int32",
+      "confidence_prelim": "Nullable(String)",
+      "recommended_fix": "Nullable(String)",
+      "llm_confidence": "Nullable(String)",
+      "llm_rank": "Nullable(Int32)",
+      "llm_note": "Nullable(String)",
+      "prelim_rank": "Int32"
+    },
+    "keys": [
+      "reject_id",
+      "prelim_rank"
+    ]
+  },
+  "analysis.reject_gap": {
+    "fields": {
+      "reject_id": "UInt64",
+      "term": "String",
+      "df_pct": "Nullable(Float64)",
+      "source": "Nullable(String)",
+      "position": "Int32"
+    },
+    "keys": [
+      "reject_id",
+      "position"
+    ]
+  },
+  "analysis.reject_signal": {
+    "fields": {
+      "reject_id": "UInt64",
+      "kind": "Enum8('reason'",
+      "text": "String",
+      "position": "Int32"
+    },
+    "keys": [
+      "reject_id",
+      "kind",
+      "position"
+    ]
+  },
+  "analysis.cover_letter": {
+    "fields": {
+      "id": "UInt64",
+      "resume_version": "String",
+      "candidate_slug": "String",
+      "vacancy_id": "Nullable(String)",
+      "vacancy_title": "Nullable(String)",
+      "employer": "Nullable(String)",
+      "platform": "Nullable(String)",
+      "credibility_policy": "Enum8('honest'",
+      "language": "Nullable(String)",
+      "generated_at": "DateTime64(6,",
+      "body_md": "String",
+      "body_txt": "Nullable(String)"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "analysis.publication": {
+    "fields": {
+      "id": "UInt64",
+      "resume_version": "Nullable(String)",
+      "candidate_slug": "String",
+      "generated_at": "DateTime64(6,",
+      "run_mode": "Nullable(String)",
+      "kind": "Enum8('create'",
+      "visibility": "Bool",
+      "hh_resume_hash": "Nullable(String)",
+      "photo_id": "Nullable(String)",
+      "coverage_json": "Nullable(String)"
+    },
+    "keys": [
+      "id"
+    ]
+  },
+  "analysis.publication_step": {
+    "fields": {
+      "publication_id": "UInt64",
+      "position": "Int32",
+      "step": "String",
+      "host": "Nullable(String)",
+      "path": "Nullable(String)",
+      "body_json": "Nullable(String)",
+      "status": "Nullable(String)",
+      "detail": "Nullable(String)"
+    },
+    "keys": [
+      "publication_id",
+      "position"
+    ]
+  }
+}

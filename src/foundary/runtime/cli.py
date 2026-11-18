@@ -1,0 +1,77 @@
+"""Операторские команды хранения; перенос никогда не вызывается при запуске API."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+from foundary.common import ApplicationError, canonical
+from foundary.storage.postgres import Database
+from foundary.storage.migrations import migrate
+from foundary.storage.legacy import ClickHouseSource, analyze, copy_rows, verify, cutover
+from foundary.storage.backup import backup, restore
+from foundary.resumes.infrastructure.legacy import materialize_documents
+from foundary.demand.infrastructure.clickhouse import clickhouse_client
+
+
+def parser():
+    p = argparse.ArgumentParser(description="Хранение и безопасный перенос foundary")
+    p.add_argument("command", choices=["migrate", "analyze", "copy", "verify", "cutover", "backup", "restore"])
+    p.add_argument("--report", type=Path)
+    p.add_argument("--expected-report-hash")
+    p.add_argument("--confirm-source-quiesced", action="store_true")
+    p.add_argument("--directory", type=Path)
+    return p
+
+
+def main():
+    args = parser().parse_args()
+    db = Database.from_environment()
+    files = os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")
+    migrations = os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")
+    try:
+        if args.command == "migrate":
+            migrate(db, migrations)
+            result = {"migrated": True}
+        elif args.command in ("backup", "restore"):
+            if args.directory is None:
+                parser().error("--directory обязателен")
+            result = (backup if args.command == "backup" else restore)(db, files, args.directory)
+        else:
+            client = clickhouse_client()
+            try:
+                source = ClickHouseSource(client)
+                if args.command == "cutover":
+                    result = cutover(db, source, args.expected_report_hash, source_quiesced=args.confirm_source_quiesced)
+                else:
+                    data = source.read()
+                    if args.command == "analyze":
+                        result = analyze(data)[0]
+                    elif args.command == "copy":
+                        result = copy_rows(db, data)
+                        materialize_documents(db, data)
+                    else:
+                        result = verify(db, data)
+                    # Повторное чтение обнаруживает изменение источника во время команды.
+                    if analyze(source.read())[0]["source_hash"] != result["source_hash"]:
+                        raise ApplicationError("SOURCE_CHANGED", "Источник изменился во время переноса; переключение запрещено.", 409)
+            finally:
+                client.close()
+        if args.report:
+            with args.report.open("x") as stream:
+                stream.write(canonical(result) + "\n")
+        print(canonical(result))
+        if result.get("issues") or result.get("verified") is False:
+            return 1
+        return 0
+    except ApplicationError as error:
+        print(canonical({"code": error.code, "message": error.message}), file=sys.stderr)
+        return 1
+    except Exception as error:
+        # Не выводим DSN, исходные строки, stderr libpq и персональные данные.
+        print(canonical({"code": "STORAGE_COMMAND_FAILED", "type": type(error).__name__, "message": "Команда не завершена. Проверьте готовность сервисов и параметры окружения."}), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
