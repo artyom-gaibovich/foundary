@@ -8,6 +8,8 @@ const candidates = (process.env.PATH || '').split(path.delimiter).map(p => path.
 const modulePath = candidates.find(p => fs.existsSync(path.join(p, 'package.json')));
 const { chromium } = require(modulePath || 'playwright');
 const root = __dirname;
+const output = process.env.FOUNDRY_REVIEW_OUT ? path.resolve(process.env.FOUNDRY_REVIEW_OUT) : root;
+fs.mkdirSync(output,{recursive:true});
 const findings = [];
 const checks = [];
 const url = pathToFileURL(path.join(root, '01-mockup.html')).href;
@@ -24,11 +26,16 @@ async function main() {
     const result = await page.evaluate(() => ({width:innerWidth,scroll:document.documentElement.scrollWidth}));
     assert.ok(result.scroll <= result.width + 1, JSON.stringify(result));
   }
+  async function capture(name) {
+    await page.locator('#toast').evaluate(el=>{el.textContent=''});
+    await page.evaluate(()=>scrollTo(0,0));
+    await page.screenshot({path:path.join(output,name),fullPage:true});
+  }
   await page.goto(url);
   await check('Направление не требует кандидата; desktop 1440',async()=>{
     assert.match(await page.locator('main').innerText(),/Кандидат не требуется/);
     await noOverflow();
-    await page.screenshot({path:path.join(root,'01-desktop.png'),fullPage:true});
+    await capture('01-desktop.png');
   });
   await check('Несохранённый ввод: Esc сохраняет, save-and-leave сохраняет локально',async()=>{
     await page.locator('#profession-name').fill('Преподаватель математики — синтетический');
@@ -90,7 +97,7 @@ async function main() {
     assert.equal(await action('to-execution').isDisabled(),true);
     assert.equal(await page.locator('#policy').inputValue(),'overreach');
     await action('approve-plan').click();
-    await page.screenshot({path:path.join(root,'01-plan.png'),fullPage:true});
+    await capture('01-plan.png');
     await action('to-execution').click();
   });
   await check('Нет исполнителя: запуск заблокирован, recovery явно открывает подключения',async()=>{
@@ -131,6 +138,7 @@ async function main() {
     assert.equal(await action('accept-result').isDisabled(),true);
     await action('to-release').click();
     const accepted = await page.locator('.document').innerText();
+    assert.match(accepted,/Docker — добавлено сверх опыта/);
     for(const format of ['pdf','docx','markdown']) {
       await page.locator('#format').selectOption(format);
       assert.equal(await page.locator('.document').innerText(),accepted);
@@ -141,9 +149,10 @@ async function main() {
     assert.equal(download.suggestedFilename(),'synthetic-demo-v2.md');
     const file=await download.path();
     assert.match(fs.readFileSync(file,'utf8'),/Проверил сообщения по схеме/);
+    assert.match(fs.readFileSync(file,'utf8'),/Docker — добавлено сверх опыта/);
     for(const name of ['letter','rejection','publication'])await action(name).click();
     assert.match(await page.locator('#employer-result').innerText(),/без отправки/);
-    await page.screenshot({path:path.join(root,'01-release.png'),fullPage:true});
+    await capture('01-release.png');
   });
   await check('Все состояния: пустота/загрузка/ошибка/конфликт/устаревший план/длинный текст',async()=>{
     await route('profession');
@@ -163,7 +172,7 @@ async function main() {
     for(const width of [390,320]) {
       await page.setViewportSize({width,height:844});
       await noOverflow();
-      if(width===390) await page.screenshot({path:path.join(root,'01-mobile.png'),fullPage:true});
+      if(width===390) await capture('01-mobile.png');
       await page.locator('#menu').click();
       assert.equal(await page.locator('.sidebar').isVisible(),true);
       await route('resume');
@@ -184,7 +193,7 @@ async function main() {
   });
   assert.deepEqual(findings,[]);
   const result={checked_at:new Date().toISOString(),scope:'проектный макет, без сервера и реальных исполнителей',checks,console_errors:findings,screenshots:['01-desktop.png','01-mobile.png','01-plan.png','01-release.png']};
-  fs.writeFileSync(path.join(root,'01-browser-results.json'),JSON.stringify(result,null,2)+'\n');
+  fs.writeFileSync(path.join(output,'01-browser-results.json'),JSON.stringify(result,null,2)+'\n');
   console.log(JSON.stringify(result,null,2));
   await browser.close();
 }
