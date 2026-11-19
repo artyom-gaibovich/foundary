@@ -12,7 +12,7 @@ from foundary.files.domain.artifact import create_file
 from foundary.files.infrastructure.local import read_verified
 from foundary.runs.domain.snapshot import create_snapshot
 from foundary.storage.legacy import CATALOG, analyze, source_key
-from foundary.resumes.infrastructure.legacy import build_document, legacy_definition, verify_projection, resume_group
+from foundary.storage.legacy_resume import build_document, legacy_definition, verify_projection, resume_group
 
 
 def test_it_and_teacher_contract_roundtrip(contracts):

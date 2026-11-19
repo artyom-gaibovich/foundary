@@ -64,7 +64,7 @@ def build_document(head, data, mapping, definition, resume_id, *, document_id=No
                     child_rows = sorted([r for r in chosen[child] if r[fk] == row["id"]], key=lambda r: r.get("ord", r.get("position", 0)))
                     values[field] = [mapping[child, source_key(child, r)] for r in child_rows]
             entities.append({"id": eid, "type": table.split(".")[1], "values": values, "source_refs": [eid]})
-            sources.append({"id": eid, "kind": "legacy_clickhouse", "artifact_ref": eid, "locator": table + ":" + checksum(source_key(table, row))})
+            sources.append({"id": eid, "kind": "legacy", "artifact_ref": eid, "locator": table + ":" + checksum(source_key(table, row))})
             if table not in OWNED:
                 sections[table.split(".")[1]].append(eid)
     candidate_id = mapping["resume.candidate", source_key("resume.candidate", {"slug": head["candidate_slug"]})]

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import re
 from psycopg.conninfo import conninfo_to_dict
 from foundary.common import ApplicationError, canonical, checksum
 from foundary.files.infrastructure.local import read_verified, safe_file
@@ -34,12 +35,25 @@ def pg_command(args, db):
         raise ApplicationError("BACKUP_DATABASE_FAILED", "Утилита PostgreSQL завершилась с ошибкой; проверьте доступ и версию клиента.", 503)
 
 
+def postgres_major(conn):
+    return int(conn.execute("SHOW server_version_num").fetchone()["server_version_num"]) // 10000
+
+
+def require_client_major(server_major):
+    result = subprocess.run(["pg_dump", "--version"], capture_output=True, text=True)
+    match = re.search(r"PostgreSQL\) (\d+)\.", result.stdout)
+    if result.returncode or not match or int(match.group(1)) != server_major:
+        raise ApplicationError("BACKUP_CLIENT_VERSION_MISMATCH", "Major-версия pg_dump должна совпадать с PostgreSQL.", 503)
+
+
 def backup(db, files_root, destination):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "files").mkdir()
     with db.connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
+        major = postgres_major(conn)
+        require_client_major(major)
         snapshot = conn.execute("SELECT pg_export_snapshot() AS id").fetchone()["id"]
         rows = conn.execute("SELECT artifact_id,relative_path,byte_size,checksum FROM file_artifacts ORDER BY artifact_id").fetchall()
         entries = []
@@ -48,7 +62,7 @@ def backup(db, files_root, destination):
             (destination / "files" / row["relative_path"]).write_bytes(content)
             entries.append({"artifact_id": str(row["artifact_id"]), "relative_path": row["relative_path"], "byte_size": row["byte_size"], "checksum": row["checksum"]})
         pg_command(["pg_dump", "--format=custom", "--no-owner", "--no-acl", "--snapshot=" + snapshot, "--file=" + str(destination / "database.dump")], db)
-        manifest = {"format_version": "1.0", "database_checksum": digest_file(destination / "database.dump"), "files": entries}
+        manifest = {"format_version": "1.0", "postgres_major": major, "database_checksum": digest_file(destination / "database.dump"), "files": entries}
         manifest["checksum"] = checksum(manifest)
         (destination / "manifest.json").write_text(canonical(manifest) + "\n")
     return {"files": len(entries), "manifest_checksum": manifest["checksum"]}
@@ -75,6 +89,8 @@ def restore(db, files_root, source):
     manifest = validate_bundle(source)
     with db.connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
+        if postgres_major(conn) != manifest["postgres_major"]:
+            raise ApplicationError("RESTORE_DATABASE_VERSION_MISMATCH", "Для восстановления нужна PostgreSQL той же major-версии.", 409)
         count = conn.execute("SELECT count(*) AS n FROM information_schema.tables WHERE table_schema='public'").fetchone()["n"]
         if count or (files_root.exists() and any(files_root.iterdir())):
             raise ApplicationError("RESTORE_TARGET_NOT_EMPTY", "Восстановление разрешено только в отдельную пустую базу и пустой каталог.", 409)

@@ -118,7 +118,7 @@ def copy_rows(db, data, *, stop_after=None):
 
 
 def verify(db, data):
-    from foundary.resumes.infrastructure.legacy import verify_projection, resume_group
+    from foundary.storage.legacy_resume import verify_projection, resume_group
     report, index, links = analyze(data)
     issues = list(report["issues"])
     with db.connection() as conn:

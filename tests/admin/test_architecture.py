@@ -23,8 +23,5 @@ def test_dependencies_point_inward():
                 if module.startswith("foundary."):
                     target = module.split(".")
                     if len(target) > 2 and target[1] != parts[0] and target[2] in {"application", "infrastructure"}:
-                        # Legacy-перенос — отдельный инфраструктурный ACL из storage;
-                        # производственные предметные модули не используют соседние реализации.
-                        if not (parts[0] == "resumes" and file.name == "legacy.py" and target[1] == "storage"):
-                            violations.append(f"cross-module {file}:{node.lineno}: {module}")
+                        violations.append(f"cross-module {file}:{node.lineno}: {module}")
     assert not violations, "\n".join(violations)

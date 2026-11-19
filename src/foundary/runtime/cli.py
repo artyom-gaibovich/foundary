@@ -10,7 +10,7 @@ from foundary.storage.postgres import Database
 from foundary.storage.migrations import migrate
 from foundary.storage.legacy import ClickHouseSource, analyze, copy_rows, verify, cutover
 from foundary.storage.backup import backup, restore
-from foundary.resumes.infrastructure.legacy import materialize_documents
+from foundary.storage.legacy_resume import materialize_documents
 from foundary.demand.infrastructure.clickhouse import clickhouse_client
 
 
