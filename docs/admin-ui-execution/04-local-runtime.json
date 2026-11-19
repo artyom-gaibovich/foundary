@@ -1,0 +1,12 @@
+{
+  "ready": true,
+  "storage": "postgres",
+  "versions": 6,
+  "referencedStructures": 1,
+  "unavailableReferences": 13,
+  "importedRules": 114,
+  "rolePacks": 5,
+  "sampleVacancies": 1,
+  "operations": 0,
+  "operationsRoute": 200
+}
