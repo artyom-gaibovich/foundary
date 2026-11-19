@@ -89,7 +89,7 @@ def test_repeated_and_failed_migrations_keep_content_and_block_start(db, contrac
     assert json.loads(services.read_versions.execute(ReadVersionInput(document["version_id"])).versions_json)[0]["body"] == document
     directory = tmp_path / "migrations"
     shutil.copytree("migrations/admin", directory)
-    (directory / "004_failure.sql").write_text("CREATE TABLE must_rollback (id int); SELECT nonexistent_column;")
+    (directory / "999_failure.sql").write_text("CREATE TABLE must_rollback (id int); SELECT nonexistent_column;")
     with pytest.raises(psycopg.errors.UndefinedColumn):
         migrate(db, directory)
     with db.connection() as conn:

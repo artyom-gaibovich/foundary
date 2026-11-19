@@ -29,6 +29,8 @@ def test_approved_manifest_is_exact_and_source_bound(real_source):
     assert len(analyze(data)[0]["issues"]) == 13
     approved = analyze(data, manifest)[0]
     assert not approved["issues"] and len(approved["unavailable_references"]) == 13
+    shuffled = {table: list(reversed(rows)) for table, rows in reversed(list(data.items()))}
+    assert analyze(shuffled, manifest)[0] == approved
     modified = copy.deepcopy(manifest)
     modified["entries"][0]["field"] = "different_field"
     assert analyze(data, modified)[0]["issues"]
@@ -58,6 +60,8 @@ def test_actual_copy_repeat_projection_and_corruption_block(db, real_source):
     copy_rows(db, data, manifest=manifest)
     materialize_documents(db, data)
     assert verify(db, data, manifest)["report_hash"] == first["report_hash"]
+    shuffled = {table: list(reversed(rows)) for table, rows in reversed(list(data.items()))}
+    assert verify(db, shuffled, manifest)["report_hash"] == first["report_hash"]
     assert not verify(db, data)["verified"]
     with db.connection() as conn:
         # Только отдельная тестовая база: имитируем повреждение сохранённой копии.

@@ -95,6 +95,7 @@ def analyze(data, manifest=None):
     report = {"format_version": "1.0", "tables": tables, "rows": len(index), "links": len(links), "issues": issues, "source_hash": checksum(tables), "resume_groups": len(groups), "grouping_policy": "exact_candidate_slug_variant_target_role; null_and_empty_distinct; no_semantic_merging"}
     from foundary.storage.approval import resolve_unavailable
     resolve_unavailable(report, index, manifest)
+    report["issues"] = sorted(report["issues"], key=canonical)
     return report, index, links
 
 
@@ -165,7 +166,7 @@ def verify(db, data, manifest=None):
                 issues.append({"code": "projection_context_missing", "key_hash": checksum(key[1])})
             else:
                 issues.extend(verify_projection(head, data, target_ids, definition, body, groups[resume_group(head)]))
-    report.update(issues=issues, verified=not issues, mapped_documents=len(mapped), mapped_identifiers=len(stored))
+    report.update(issues=sorted(issues, key=canonical), verified=not issues, mapped_documents=len(mapped), mapped_identifiers=len(stored))
     report["report_hash"] = checksum(report)
     return report
 
@@ -178,5 +179,8 @@ def cutover(db, source, expected_report_hash, *, source_quiesced=False, manifest
         report = verify(db, source.read(), manifest)
         if not report["verified"] or report["report_hash"] != expected_report_hash:
             raise ApplicationError("CUTOVER_BLOCKED", "Сверка не пройдена либо источник изменился после отчёта.", 409)
+        second = analyze(source.read(), manifest)[0]
+        if second["source_hash"] != report["source_hash"] or second["issues"]:
+            raise ApplicationError("SOURCE_CHANGED", "Источник изменился во время окончательной сверки.", 409)
         conn.execute("UPDATE admin_runtime SET backend='postgres',report_hash=%s,switched_at=now() WHERE singleton", (report["report_hash"],))
     return report

@@ -35,5 +35,5 @@ def resolve_unavailable(report, index, manifest):
         report["unavailable_references"] = []
         return
     report["issues"] = [i for i in report["issues"] if (i.get("table"), i.get("key_hash"), i.get("field")) not in allowed_issue_keys]
-    report["unavailable_references"] = expected
+    report["unavailable_references"] = sorted(expected, key=canonical)
     report["approval_hash"] = APPROVED_MANIFEST_HASH
