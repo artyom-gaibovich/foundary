@@ -5,7 +5,7 @@ from jsonschema import Draft202012Validator
 from foundary.common import ApplicationError, canonical
 from foundary.resumes.domain.grammar import SCHEMA
 
-VALIDATOR = Draft202012Validator(SCHEMA)
+VALIDATORS = {kind: Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/" + kind}) for kind in ("definition", "document")}
 
 
 def require(condition, reason):
@@ -13,14 +13,15 @@ def require(condition, reason):
         raise ApplicationError("DOCUMENT_INVALID", reason)
 
 
-def shape(value):
-    error = next(VALIDATOR.iter_errors(value), None)
+def shape(value, kind):
+    error = next(VALIDATORS[kind].iter_errors(value), None)
     if error:
-        raise ApplicationError("STRUCTURE_INVALID", "Недопустимая форма документа или определения.")
+        path = ".".join(map(str, error.absolute_path)) or "$"
+        raise ApplicationError("STRUCTURE_INVALID" if kind == "definition" else "DOCUMENT_INVALID", "Недопустимая форма: " + path)
 
 
 def validate_definition(definition):
-    shape(definition)
+    shape(definition, "definition")
     require(len(canonical(definition).encode()) <= 256 * 1024, "definition_size")
     types, sections = definition["types"], definition["sections"]
     require(len({s["key"] for s in sections}) == len(sections), "duplicate_section")
@@ -44,7 +45,7 @@ def validate_definition(definition):
 
 def validate_document(definition, document):
     validate_definition(definition)
-    shape(document)
+    shape(document, "document")
     require(len(canonical(document).encode()) <= 2 * 1024 * 1024, "document_size")
     require(document["structure_revision_id"] == definition["revision_id"], "revision_mismatch")
     entities = {e["id"]: e for e in document["entities"]}
