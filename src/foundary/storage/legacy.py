@@ -52,7 +52,7 @@ class ClickHouseSource:
         return data
 
 
-def analyze(data):
+def analyze(data, manifest=None):
     if set(data) != set(CATALOG):
         raise ApplicationError("SOURCE_SCHEMA_MISMATCH", "Нужны все прикладные таблицы источника.")
     index, issues, links = {}, [], []
@@ -93,11 +93,13 @@ def analyze(data):
         tables[table] = {"count": len(rows), "checksum": checksum(rows), "null_values": sum(v is None for r in rows for v in r.values())}
     groups = {canonical([r["candidate_slug"], r["variant"], r["target_role"]]) for r in data["resume.resume"]}
     report = {"format_version": "1.0", "tables": tables, "rows": len(index), "links": len(links), "issues": issues, "source_hash": checksum(tables), "resume_groups": len(groups), "grouping_policy": "exact_candidate_slug_variant_target_role; null_and_empty_distinct; no_semantic_merging"}
+    from foundary.storage.approval import resolve_unavailable
+    resolve_unavailable(report, index, manifest)
     return report, index, links
 
 
-def copy_rows(db, data, *, stop_after=None):
-    report, index, links = analyze(data)
+def copy_rows(db, data, *, stop_after=None, manifest=None):
+    report, index, links = analyze(data, manifest)
     if report["issues"]:
         raise ApplicationError("TRANSFER_ANALYSIS_FAILED", "Анализ выявил несопоставленные поля, ключи или связи.")
     copied = 0
@@ -114,12 +116,15 @@ def copy_rows(db, data, *, stop_after=None):
     with db.connection(write=True, cutover=False) as conn:
         for link in links:
             conn.execute("INSERT INTO legacy_links(source_table,source_key,field,target_table,target_key) VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING", link)
+        for item in report["unavailable_references"]:
+            key = next(k for t, k in index if t == item["table"] and checksum(k) == item["key_hash"])
+            conn.execute("INSERT INTO legacy_unavailable_references(source_table,source_key,field,source_version_label,status,reason,source_hash,approval_hash) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING", (item["table"], key, item["field"], item["source_version_label"], item["status"], item["reason"], report["source_hash"], report["approval_hash"]))
     return report
 
 
-def verify(db, data):
+def verify(db, data, manifest=None):
     from foundary.storage.legacy_resume import verify_projection, resume_group
-    report, index, links = analyze(data)
+    report, index, links = analyze(data, manifest)
     issues = list(report["issues"])
     with db.connection() as conn:
         stored = conn.execute("SELECT source_table,source_key,target_id,source_body,checksum FROM legacy_rows").fetchall()
@@ -128,6 +133,7 @@ def verify(db, data):
         versions = {str(r["version_id"]): r for r in conn.execute("SELECT version_id,body,checksum FROM resume_versions").fetchall()}
         definitions = {str(r["revision_id"]): r["body"] for r in conn.execute("SELECT revision_id,body FROM settings_revisions").fetchall()}
         groups = {r["source_group"]: str(r["resume_id"]) for r in conn.execute("SELECT source_group,resume_id FROM legacy_resume_groups").fetchall()}
+        unavailable = conn.execute("SELECT * FROM legacy_unavailable_references ORDER BY source_table,source_key,field").fetchall()
     stored_index = {(r["source_table"], r["source_key"]): r for r in stored}
     if set(stored_index) != set(index):
         issues.append({"code": "row_set_mismatch"})
@@ -137,6 +143,9 @@ def verify(db, data):
             issues.append({"code": "content_mismatch", "table": key[0], "key_hash": checksum(key[1])})
     if {tuple(r.values()) for r in stored_links} != set(links):
         issues.append({"code": "link_set_mismatch"})
+    actual_unavailable = [{"table": r["source_table"], "key_hash": checksum(r["source_key"]), "field": r["field"], "source_version_label": r["source_version_label"], "status": r["status"], "reason": r["reason"]} for r in unavailable]
+    if sorted(actual_unavailable, key=canonical) != sorted(report["unavailable_references"], key=canonical) or any(r["source_hash"] != report["source_hash"] or r["approval_hash"] != report.get("approval_hash") for r in unavailable):
+        issues.append({"code": "unavailable_reference_copy_mismatch"})
     mapped = {(r["source_table"], r["source_key"]): r for r in documents}
     expected_docs = {k for k in index if k[0] == "resume.resume"}
     if set(mapped) != expected_docs:
@@ -161,12 +170,12 @@ def verify(db, data):
     return report
 
 
-def cutover(db, source, expected_report_hash, *, source_quiesced=False):
+def cutover(db, source, expected_report_hash, *, source_quiesced=False, manifest=None):
     if not source_quiesced:
         raise ApplicationError("SOURCE_NOT_QUIESCED", "Подтвердите остановку старых прикладных записей перед переключением.", 409)
     with db.connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
-        report = verify(db, source.read())
+        report = verify(db, source.read(), manifest)
         if not report["verified"] or report["report_hash"] != expected_report_hash:
             raise ApplicationError("CUTOVER_BLOCKED", "Сверка не пройдена либо источник изменился после отчёта.", 409)
         conn.execute("UPDATE admin_runtime SET backend='postgres',report_hash=%s,switched_at=now() WHERE singleton", (report["report_hash"],))

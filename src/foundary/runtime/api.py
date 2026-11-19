@@ -17,7 +17,7 @@ from foundary.common import ApplicationError, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
 from foundary.resumes.application.read import ReadVersionInput
 from foundary.settings.application.revisions import SaveSettingsInput, ReadSettingsInput
-from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput
+from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
 from foundary.files.application.artifacts import SaveFileInput, ReadFileInput
 from foundary.demand.application.vacancies import VacancyInput
 
@@ -95,6 +95,10 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
     @app.get("/api/storage")
     def status():
         return storage_status()
+
+    @app.get("/api/history/unavailable")
+    def unavailable_history():
+        return {"references": json.loads(services.read_unavailable.execute(ReadUnavailableInput()).references_json)}
 
     @app.get("/api/versions")
     def versions():
@@ -175,6 +179,7 @@ def application():
         with db.connection() as conn:
             runtime = conn.execute("SELECT backend,switched_at FROM admin_runtime WHERE singleton").fetchone()
             count = conn.execute("SELECT count(*) AS n FROM resume_versions").fetchone()["n"]
-        return {"backend": runtime["backend"], "switched_at": runtime["switched_at"], "versions": count, "demand_source": "clickhouse"}
+            unavailable = conn.execute("SELECT count(*) AS n FROM legacy_unavailable_references").fetchone()["n"]
+        return {"backend": runtime["backend"], "switched_at": runtime["switched_at"], "versions": count, "demand_source": "clickhouse", "unavailable_references": unavailable}
 
     return create_app(build_services(db, os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")), readiness=lambda: db.ready(os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")), storage_status=storage_status, static_dir=os.environ.get("FOUNDARY_STATIC_DIR"))

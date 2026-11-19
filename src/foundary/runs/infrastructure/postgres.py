@@ -34,3 +34,7 @@ class PostgresRunReader:
         if not snapshot:
             raise ApplicationError("SNAPSHOT_NOT_FOUND", "Контекст запуска не найден.", 404)
         return {"snapshot": snapshot, "artifacts": artifacts}
+
+    def unavailable_references(self):
+        with self.db.connection() as conn:
+            return conn.execute("SELECT source_table,source_key,field,source_version_label,status,reason FROM legacy_unavailable_references ORDER BY source_table,source_key,field").fetchall()

@@ -21,6 +21,7 @@ def parser():
     p.add_argument("--expected-report-hash")
     p.add_argument("--confirm-source-quiesced", action="store_true")
     p.add_argument("--directory", type=Path)
+    p.add_argument("--unavailable-manifest", type=Path)
     return p
 
 
@@ -30,6 +31,7 @@ def main():
     files = os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")
     migrations = os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")
     try:
+        manifest = json.loads(args.unavailable_manifest.read_text()) if args.unavailable_manifest else None
         if args.command == "migrate":
             migrate(db, migrations)
             result = {"migrated": True}
@@ -42,16 +44,16 @@ def main():
             try:
                 source = ClickHouseSource(client)
                 if args.command == "cutover":
-                    result = cutover(db, source, args.expected_report_hash, source_quiesced=args.confirm_source_quiesced)
+                    result = cutover(db, source, args.expected_report_hash, source_quiesced=args.confirm_source_quiesced, manifest=manifest)
                 else:
                     data = source.read()
                     if args.command == "analyze":
-                        result = analyze(data)[0]
+                        result = analyze(data, manifest)[0]
                     elif args.command == "copy":
-                        result = copy_rows(db, data)
+                        result = copy_rows(db, data, manifest=manifest)
                         materialize_documents(db, data)
                     else:
-                        result = verify(db, data)
+                        result = verify(db, data, manifest)
                     # Повторное чтение обнаруживает изменение источника во время команды.
                     if analyze(source.read())[0]["source_hash"] != result["source_hash"]:
                         raise ApplicationError("SOURCE_CHANGED", "Источник изменился во время переноса; переключение запрещено.", 409)

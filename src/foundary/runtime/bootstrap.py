@@ -9,7 +9,7 @@ from foundary.resumes.domain.validation import validate_definition
 from foundary.runs.domain.snapshot import safe_context
 from foundary.settings.application.revisions import SaveSettingsUseCase, ReadSettingsUseCase
 from foundary.settings.infrastructure.postgres import PostgresSettingsWriter, PostgresSettingsReader
-from foundary.runs.application.context import SaveSnapshotUseCase, SaveArtifactUseCase, ReadContextUseCase
+from foundary.runs.application.context import SaveSnapshotUseCase, SaveArtifactUseCase, ReadContextUseCase, ReadUnavailableUseCase
 from foundary.runs.infrastructure.postgres import PostgresSnapshotWriter, PostgresArtifactWriter, PostgresRunReader
 from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
 from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
@@ -39,9 +39,10 @@ class Services:
     save_file: SaveFileUseCase
     read_file: ReadFileUseCase
     read_vacancies: ReadVacanciesUseCase
+    read_unavailable: ReadUnavailableUseCase
 
 
 def build_services(db, files_root):
     settings = PostgresSettingsReader(db)
     reader = PostgresVersionReader(db)
-    return Services(AcceptVersionUseCase(settings, PostgresVersionWriter(db), reader), ReadVersionsUseCase(reader), SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings), ReadSettingsUseCase(settings), SaveSnapshotUseCase(PostgresSnapshotWriter(db)), SaveArtifactUseCase(PostgresArtifactWriter(db)), ReadContextUseCase(PostgresRunReader(db)), SaveFileUseCase(LocalFileWriter(db, files_root)), ReadFileUseCase(LocalFileReader(db, files_root)), ReadVacanciesUseCase(ClickHouseVacancyReader()))
+    return Services(AcceptVersionUseCase(settings, PostgresVersionWriter(db), reader), ReadVersionsUseCase(reader), SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings), ReadSettingsUseCase(settings), SaveSnapshotUseCase(PostgresSnapshotWriter(db)), SaveArtifactUseCase(PostgresArtifactWriter(db)), ReadContextUseCase(PostgresRunReader(db)), SaveFileUseCase(LocalFileWriter(db, files_root)), ReadFileUseCase(LocalFileReader(db, files_root)), ReadVacanciesUseCase(ClickHouseVacancyReader()), ReadUnavailableUseCase(PostgresRunReader(db)))

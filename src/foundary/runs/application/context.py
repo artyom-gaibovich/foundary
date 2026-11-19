@@ -11,6 +11,10 @@ class RunReadRepository(Protocol):
     def context(self, snapshot_id: str) -> dict: ...
 
 
+class UnavailableHistoryReadRepository(Protocol):
+    def unavailable_references(self) -> list[dict]: ...
+
+
 @dataclass(frozen=True)
 class SaveSnapshotInput:
     snapshot_id: str
@@ -72,3 +76,21 @@ class ReadContextUseCase:
 
     def execute(self, value: ReadContextInput) -> ReadContextOutput:
         return ReadContextOutput(view_json(self.runs.context(value.snapshot_id)))
+
+
+@dataclass(frozen=True)
+class ReadUnavailableInput:
+    pass
+
+
+@dataclass(frozen=True)
+class ReadUnavailableOutput:
+    references_json: str
+
+
+class ReadUnavailableUseCase:
+    def __init__(self, history: UnavailableHistoryReadRepository):
+        self.history = history
+
+    def execute(self, value: ReadUnavailableInput) -> ReadUnavailableOutput:
+        return ReadUnavailableOutput(view_json(self.history.unavailable_references()))
