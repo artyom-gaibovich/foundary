@@ -1,0 +1,16 @@
+{
+  "previousCheckpoint": "02-resume-checkpoint.json",
+  "branch": "main",
+  "status": "ready_for_next_change",
+  "completedChanges": 2,
+  "completedTasks": 25,
+  "totalTasks": 135,
+  "completed": ["define-admin-contracts-and-ux", "add-admin-storage-and-runtime"],
+  "nextChange": "add-profession-settings-and-rule-editor",
+  "nextTask": "FNDR-010",
+  "result": "02-result.md",
+  "verification": "02-orchestrator-acceptance.md",
+  "operatorDecision": "02-transfer-decision.json",
+  "cutover": {"backend": "postgres", "demandSource": "clickhouse", "rows": 1896, "documents": 6, "links": 1922, "unavailable": 13},
+  "handoff": "Пользователь указал, что текущий вид админки неудовлетворителен. Базовый экран change 02 принят как основание хранения. Рабочие сценарии должны соответствовать проверенным макетам 01 и проходить браузерную проверку."
+}
