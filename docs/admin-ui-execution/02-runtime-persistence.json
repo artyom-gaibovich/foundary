@@ -1,0 +1,11 @@
+{
+  "checked_at": "2026-11-19T08:07:19.071907+00:00",
+  "new_http_writes_after_cutover": true,
+  "container_recreated": true,
+  "versions_preserved": 2,
+  "file_preserved": true,
+  "demand_source": "clickhouse",
+  "vacancies_read_count": 30,
+  "test_database_isolated": true,
+  "test_data_cleaned": true
+}

@@ -75,6 +75,16 @@ def test_snapshot_has_no_credentials_and_no_late_artifacts(contracts):
         create_snapshot(str(uuid4()), str(uuid4()), body, "test", "Запуск")
 
 
+@pytest.mark.parametrize("endpoint", [123, "http://[broken", "file:///tmp/secret", "http://external.invalid", "https://example.invalid/?key=secret"])
+def test_snapshot_rejects_invalid_endpoint_as_contract_error(contracts, endpoint):
+    definition, doc = contracts[0]
+    body = snapshot_body(definition, doc)
+    body["executor"]["endpoint"] = endpoint
+    with pytest.raises(ApplicationError) as error:
+        create_snapshot(str(uuid4()), str(uuid4()), body, "test", "Проверка адреса")
+    assert error.value.code == "EXECUTOR_CONFIG_INVALID"
+
+
 def legacy_fixture():
     data = {table: [] for table in CATALOG}
     data["resume.candidate"] = [{"slug":"synthetic", "full_name":"Синтетический кандидат"}]

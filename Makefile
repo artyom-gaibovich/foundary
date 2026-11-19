@@ -320,7 +320,8 @@ admin-backup: ## Согласованная копия базы и файлов 
 	$(COMPOSE_DB) exec foundary-admin-api foundary-admin backup $(ADMIN_ARGS)
 
 admin-restore: ## Восстановление в отдельную пустую базу и каталог (через окружение целевого контейнера)
-	$(COMPOSE_DB) exec foundary-admin-api foundary-admin restore $(ADMIN_ARGS)
+	@test -n "$(RESTORE_DB)" && test -n "$(RESTORE_FILES_DIR)" || { echo "нужны RESTORE_DB и RESTORE_FILES_DIR для отдельной пустой цели"; exit 2; }
+	$(COMPOSE_DB) run --rm --no-deps -e PGDATABASE="$(RESTORE_DB)" -e FOUNDARY_FILES_DIR="$(RESTORE_FILES_DIR)" foundary-admin-api foundary-admin restore $(ADMIN_ARGS)
 
 admin-test: ## Доменная и архитектурная проверка; PG-тесты требуют FOUNDARY_TEST_DATABASE_URL
 	PYTHONPATH=src .venv/bin/python -m pytest tests/admin
