@@ -8,6 +8,9 @@ from foundary.resumes.infrastructure.postgres import PostgresVersionReader, Post
 from foundary.resumes.domain.validation import validate_definition
 from foundary.runs.domain.snapshot import safe_context
 from foundary.settings.application.revisions import SaveSettingsUseCase, ReadSettingsUseCase
+from foundary.settings.application.imported import ReadImportedSettingsUseCase
+from foundary.settings.application.workspaces import CheckSettingsUseCase, EditSettingsUseCase, QuerySettingsUseCase, ResolveSettingsUseCase, ReuseRuleUseCase
+from foundary.settings.infrastructure.workspaces import PostgresImportedSettingsReader, PostgresWorkspaceReader, PostgresWorkspaceWriter
 from foundary.settings.infrastructure.postgres import PostgresSettingsWriter, PostgresSettingsReader
 from foundary.runs.application.context import SaveSnapshotUseCase, SaveArtifactUseCase, ReadContextUseCase, ReadUnavailableUseCase
 from foundary.runs.infrastructure.postgres import PostgresSnapshotWriter, PostgresArtifactWriter, PostgresRunReader
@@ -33,6 +36,12 @@ class Services:
     read_versions: ReadVersionsUseCase
     save_settings: SaveSettingsUseCase
     read_settings: ReadSettingsUseCase
+    edit_settings: EditSettingsUseCase
+    check_settings: CheckSettingsUseCase
+    query_settings: QuerySettingsUseCase
+    resolve_settings: ResolveSettingsUseCase
+    reuse_rule: ReuseRuleUseCase
+    read_imported_settings: ReadImportedSettingsUseCase
     save_snapshot: SaveSnapshotUseCase
     save_artifact: SaveArtifactUseCase
     read_context: ReadContextUseCase
@@ -45,4 +54,25 @@ class Services:
 def build_services(db, files_root):
     settings = PostgresSettingsReader(db)
     reader = PostgresVersionReader(db)
-    return Services(AcceptVersionUseCase(settings, PostgresVersionWriter(db), reader), ReadVersionsUseCase(reader), SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings), ReadSettingsUseCase(settings), SaveSnapshotUseCase(PostgresSnapshotWriter(db)), SaveArtifactUseCase(PostgresArtifactWriter(db)), ReadContextUseCase(PostgresRunReader(db)), SaveFileUseCase(LocalFileWriter(db, files_root)), ReadFileUseCase(LocalFileReader(db, files_root)), ReadVacanciesUseCase(ClickHouseVacancyReader()), ReadUnavailableUseCase(PostgresRunReader(db)))
+    workspaces = PostgresWorkspaceReader(db)
+    edit_settings = EditSettingsUseCase(workspaces, PostgresWorkspaceWriter(db))
+    run_reader = PostgresRunReader(db)
+    return Services(
+        accept_version=AcceptVersionUseCase(settings, PostgresVersionWriter(db), reader),
+        read_versions=ReadVersionsUseCase(reader),
+        save_settings=SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings),
+        read_settings=ReadSettingsUseCase(settings),
+        edit_settings=edit_settings,
+        check_settings=CheckSettingsUseCase(),
+        query_settings=QuerySettingsUseCase(workspaces),
+        resolve_settings=ResolveSettingsUseCase(workspaces),
+        reuse_rule=ReuseRuleUseCase(workspaces, edit_settings),
+        read_imported_settings=ReadImportedSettingsUseCase(PostgresImportedSettingsReader(db)),
+        save_snapshot=SaveSnapshotUseCase(PostgresSnapshotWriter(db)),
+        save_artifact=SaveArtifactUseCase(PostgresArtifactWriter(db)),
+        read_context=ReadContextUseCase(run_reader),
+        save_file=SaveFileUseCase(LocalFileWriter(db, files_root)),
+        read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
+        read_vacancies=ReadVacanciesUseCase(ClickHouseVacancyReader()),
+        read_unavailable=ReadUnavailableUseCase(run_reader),
+    )

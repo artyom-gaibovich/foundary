@@ -18,3 +18,15 @@ class SettingsRevision:
 
 class SettingsWriteRepository(Protocol):
     def append(self, revision: SettingsRevision) -> None: ...
+
+
+@dataclass(frozen=True)
+class WorkspaceUpdate:
+    revision: SettingsRevision
+    key: str
+    expected_revision_id: str | None
+    stage: str
+
+
+class WorkspaceWriteRepository(Protocol):
+    def save(self, update: WorkspaceUpdate) -> dict: ...

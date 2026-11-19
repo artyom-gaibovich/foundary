@@ -35,8 +35,10 @@ def test_wrong_grammar_kind_and_broken_links(contracts):
         validate_document(definition, definition)
     assert error.value.code == "DOCUMENT_INVALID"
     doc["entities"][1]["values"]["projects"].append("missing")
-    with pytest.raises(ApplicationError, match="dangling_reference"):
+    with pytest.raises(ApplicationError) as error:
         validate_document(definition, doc)
+    assert error.value.code == "DOCUMENT_INVALID"
+    assert error.value.details == ({"path": "entities.1.values.projects.1", "reason": "Связанная запись отсутствует."},)
 
 
 def test_file_missing_corrupt_and_symlink(tmp_path):

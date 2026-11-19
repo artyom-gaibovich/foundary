@@ -1,0 +1,799 @@
+{
+  "it": {
+    "structure": {
+      "format_version": "1.0",
+      "definition_id": "def-it",
+      "revision_id": "rev-it-1",
+      "profession_key": "it",
+      "label": "IT-разработчик",
+      "types": {
+        "person": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "Имя",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "role",
+              "label": "Должность",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "job": {
+          "fields": [
+            {
+              "key": "company",
+              "label": "Организация",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "position",
+              "label": "Должность",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "start",
+              "label": "Начало",
+              "type": "month",
+              "required": true
+            },
+            {
+              "key": "end",
+              "label": "Окончание",
+              "type": "month",
+              "required": true
+            },
+            {
+              "key": "projects",
+              "label": "Проекты",
+              "type": "children",
+              "required": true,
+              "target_type": "project",
+              "min_items": 1
+            }
+          ]
+        },
+        "project": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "Название",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "description",
+              "label": "Описание",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "technologies",
+              "label": "Технологии",
+              "type": "text_list",
+              "required": true
+            },
+            {
+              "key": "achievements",
+              "label": "Достижения",
+              "type": "children",
+              "required": true,
+              "target_type": "achievement",
+              "min_items": 1
+            }
+          ]
+        },
+        "achievement": {
+          "fields": [
+            {
+              "key": "text",
+              "label": "Формулировка",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "skill": {
+          "fields": [
+            {
+              "key": "value",
+              "label": "Навык",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "about": {
+          "fields": [
+            {
+              "key": "summary",
+              "label": "Краткое описание",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "motivation",
+              "label": "Мотивация",
+              "type": "text",
+              "required": false
+            }
+          ]
+        },
+        "education": {
+          "fields": [
+            {
+              "key": "institution",
+              "label": "Учебное заведение",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "specialty",
+              "label": "Специальность",
+              "type": "text",
+              "required": false
+            }
+          ]
+        },
+        "language": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "Название",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "level",
+              "label": "Уровень",
+              "type": "text",
+              "required": true
+            }
+          ]
+        }
+      },
+      "sections": [
+        {
+          "key": "personal",
+          "label": "Основные сведения",
+          "entity_type": "person",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "key": "experience",
+          "label": "Опыт работы",
+          "entity_type": "job",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "skills",
+          "label": "Профессиональные навыки",
+          "entity_type": "skill",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "about",
+          "label": "О себе",
+          "entity_type": "about",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "key": "education",
+          "label": "Образование",
+          "entity_type": "education",
+          "required": false,
+          "repeatable": true
+        },
+        {
+          "key": "languages",
+          "label": "Языки",
+          "entity_type": "language",
+          "required": false,
+          "repeatable": true
+        }
+      ],
+      "bindings": {
+        "professional_skills": "skill.value",
+        "experience": "job.projects",
+        "achievements": "achievement.text",
+        "summary": "about.summary"
+      },
+      "checks": [
+        {
+          "rule_id": "STRUCT-001",
+          "method": "deterministic",
+          "detector": "reference_integrity"
+        },
+        {
+          "rule_id": "CR-006",
+          "method": "llm"
+        },
+        {
+          "rule_id": "LOG-001",
+          "method": "human"
+        }
+      ],
+      "presentations": [
+        "markdown",
+        "pdf",
+        "docx",
+        "hh"
+      ]
+    },
+    "examples": [
+      {
+        "label": "Пример IT-резюме",
+        "document": {
+          "format_version": "1.0",
+          "document_id": "doc-it",
+          "resume_id": "resume-it",
+          "version_id": "version-it-1",
+          "candidate_id": "synthetic-it",
+          "structure_revision_id": "rev-it-1",
+          "sections": {
+            "personal": [
+              "it-person"
+            ],
+            "experience": [
+              "it-job-a",
+              "it-job-b"
+            ],
+            "skills": [
+              "it-skill-go"
+            ],
+            "about": [
+              "it-about"
+            ],
+            "education": [
+              "it-education"
+            ],
+            "languages": [
+              "it-language"
+            ]
+          },
+          "entities": [
+            {
+              "id": "it-person",
+              "type": "person",
+              "values": {
+                "name": "Синтетический кандидат",
+                "role": "Разработчик"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-job-a",
+              "type": "job",
+              "values": {
+                "company": "Демонстрационная компания А",
+                "position": "Разработчик",
+                "start": "2021-01",
+                "end": "2023-01",
+                "projects": [
+                  "it-project-a"
+                ]
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-job-b",
+              "type": "job",
+              "values": {
+                "company": "Демонстрационная компания Б",
+                "position": "Разработчик",
+                "start": "2023-02",
+                "end": "present",
+                "projects": [
+                  "it-project-b"
+                ]
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-project-a",
+              "type": "project",
+              "values": {
+                "name": "Учебный сервис А",
+                "description": "Синтетический API",
+                "technologies": [
+                  "Go",
+                  "PostgreSQL"
+                ],
+                "achievements": [
+                  "it-ach-a",
+                  "it-ach-b"
+                ]
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-project-b",
+              "type": "project",
+              "values": {
+                "name": "Учебный сервис Б",
+                "description": "Синтетический API",
+                "technologies": [
+                  "Go"
+                ],
+                "achievements": [
+                  "it-ach-c"
+                ]
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-ach-a",
+              "type": "achievement",
+              "values": {
+                "text": "Устранил повторную обработку запроса через ключ идемпотентности; повтор возвращает сохранённый результат."
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-ach-b",
+              "type": "achievement",
+              "values": {
+                "text": "Ограничил очередь обработчиков семафором; число одновременно исполняемых запросов контролируется."
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-ach-c",
+              "type": "achievement",
+              "values": {
+                "text": "Добавил проверку схемы до записи; некорректные сообщения возвращаются с объяснением."
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-skill-go",
+              "type": "skill",
+              "values": {
+                "value": "Go"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-about",
+              "type": "about",
+              "values": {
+                "summary": "Разработчик учебных сервисов.",
+                "motivation": "Работа с надёжностью API."
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-education",
+              "type": "education",
+              "values": {
+                "institution": "Синтетический университет",
+                "specialty": "Информатика"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "it-language",
+              "type": "language",
+              "values": {
+                "name": "Русский",
+                "level": "Родной"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            }
+          ],
+          "sources": [
+            {
+              "id": "src-demo",
+              "kind": "synthetic",
+              "artifact_ref": "fixture-it",
+              "locator": "Полностью синтетический пример для проверки контрактов"
+            }
+          ]
+        },
+        "achievement_reviews": {
+          "it-ach-a": {
+            "what": "Устранил повторную обработку запроса",
+            "how": "через ключ идемпотентности",
+            "result": "повтор возвращает сохранённый результат."
+          },
+          "it-ach-b": {
+            "what": "Ограничил очередь обработчиков",
+            "how": "семафором",
+            "result": "число одновременно исполняемых запросов контролируется."
+          },
+          "it-ach-c": {
+            "what": "Добавил проверку схемы",
+            "how": "до записи",
+            "result": "некорректные сообщения возвращаются с объяснением."
+          }
+        }
+      }
+    ],
+    "parent_id": null,
+    "rules": [],
+    "dictionary": []
+  },
+  "teacher": {
+    "structure": {
+      "format_version": "1.0",
+      "definition_id": "def-teacher",
+      "revision_id": "rev-teacher-1",
+      "profession_key": "teacher",
+      "label": "Преподаватель",
+      "types": {
+        "person": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "Имя",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "role",
+              "label": "Должность",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "course": {
+          "fields": [
+            {
+              "key": "name",
+              "label": "Название",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "audience",
+              "label": "Аудитория",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "outcomes",
+              "label": "Учебные результаты",
+              "type": "children",
+              "required": true,
+              "target_type": "outcome",
+              "min_items": 1
+            },
+            {
+              "key": "materials",
+              "label": "Учебные материалы",
+              "type": "reference",
+              "required": true,
+              "target_type": "material",
+              "min_items": 1
+            }
+          ]
+        },
+        "outcome": {
+          "fields": [
+            {
+              "key": "text",
+              "label": "Формулировка",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "method",
+              "label": "Методика",
+              "type": "text",
+              "required": true
+            }
+          ]
+        },
+        "material": {
+          "fields": [
+            {
+              "key": "title",
+              "label": "Название",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "kind",
+              "label": "Вид",
+              "type": "enum",
+              "required": true,
+              "enum_values": [
+                "пособие",
+                "практикум"
+              ]
+            }
+          ]
+        },
+        "qualification": {
+          "fields": [
+            {
+              "key": "title",
+              "label": "Название",
+              "type": "text",
+              "required": true
+            },
+            {
+              "key": "year",
+              "label": "Год",
+              "type": "integer",
+              "required": true
+            }
+          ]
+        },
+        "skill": {
+          "fields": [
+            {
+              "key": "value",
+              "label": "Навык",
+              "type": "text",
+              "required": true
+            }
+          ]
+        }
+      },
+      "sections": [
+        {
+          "key": "personal",
+          "label": "Основные сведения",
+          "entity_type": "person",
+          "required": true,
+          "repeatable": false
+        },
+        {
+          "key": "courses",
+          "label": "Преподавание",
+          "entity_type": "course",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "materials",
+          "label": "Учебные материалы",
+          "entity_type": "material",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "qualifications",
+          "label": "Квалификация",
+          "entity_type": "qualification",
+          "required": true,
+          "repeatable": true
+        },
+        {
+          "key": "skills",
+          "label": "Профессиональные навыки",
+          "entity_type": "skill",
+          "required": true,
+          "repeatable": true
+        }
+      ],
+      "bindings": {
+        "professional_skills": "skill.value",
+        "experience": "course.outcomes",
+        "achievements": "outcome.text"
+      },
+      "checks": [
+        {
+          "rule_id": "STRUCT-001",
+          "method": "deterministic",
+          "detector": "reference_integrity"
+        },
+        {
+          "rule_id": "PED-001",
+          "method": "human"
+        }
+      ],
+      "presentations": [
+        "markdown",
+        "pdf",
+        "docx",
+        "hh"
+      ]
+    },
+    "examples": [
+      {
+        "label": "Пример резюме преподавателя",
+        "document": {
+          "format_version": "1.0",
+          "document_id": "doc-teacher",
+          "resume_id": "resume-teacher",
+          "version_id": "version-teacher-1",
+          "candidate_id": "synthetic-teacher",
+          "structure_revision_id": "rev-teacher-1",
+          "sections": {
+            "personal": [
+              "t-person"
+            ],
+            "courses": [
+              "t-course-a",
+              "t-course-b"
+            ],
+            "materials": [
+              "t-material-a",
+              "t-material-b"
+            ],
+            "qualifications": [
+              "t-qual"
+            ],
+            "skills": [
+              "t-skill"
+            ]
+          },
+          "entities": [
+            {
+              "id": "t-person",
+              "type": "person",
+              "values": {
+                "name": "Синтетический преподаватель",
+                "role": "Преподаватель информатики"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-course-a",
+              "type": "course",
+              "values": {
+                "name": "Основы алгоритмов",
+                "audience": "Учебная группа А",
+                "outcomes": [
+                  "t-outcome-a",
+                  "t-outcome-b"
+                ],
+                "materials": [
+                  "t-material-a"
+                ]
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-course-b",
+              "type": "course",
+              "values": {
+                "name": "Практикум по данным",
+                "audience": "Учебная группа Б",
+                "outcomes": [
+                  "t-outcome-c"
+                ],
+                "materials": [
+                  "t-material-a",
+                  "t-material-b"
+                ]
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-outcome-a",
+              "type": "outcome",
+              "values": {
+                "text": "Подготовлена последовательность практических заданий.",
+                "method": "Разбор типичных ошибок в самостоятельных работах."
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-outcome-b",
+              "type": "outcome",
+              "values": {
+                "text": "Введены короткие проверочные задания.",
+                "method": "Обратная связь после каждого блока."
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-outcome-c",
+              "type": "outcome",
+              "values": {
+                "text": "Разработаны упражнения на проверку данных.",
+                "method": "Сопоставление исходных данных и результата."
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-material-a",
+              "type": "material",
+              "values": {
+                "title": "Сборник учебных задач",
+                "kind": "пособие"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-material-b",
+              "type": "material",
+              "values": {
+                "title": "Практикум по таблицам",
+                "kind": "практикум"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-qual",
+              "type": "qualification",
+              "values": {
+                "title": "Учебный пример повышения квалификации",
+                "year": 2024
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            },
+            {
+              "id": "t-skill",
+              "type": "skill",
+              "values": {
+                "value": "Разработка учебных материалов"
+              },
+              "source_refs": [
+                "src-demo"
+              ]
+            }
+          ],
+          "sources": [
+            {
+              "id": "src-demo",
+              "kind": "synthetic",
+              "artifact_ref": "fixture-teacher",
+              "locator": "Полностью синтетический пример для проверки контрактов"
+            }
+          ]
+        },
+        "achievement_reviews": {}
+      }
+    ],
+    "parent_id": null,
+    "rules": [],
+    "dictionary": []
+  }
+}

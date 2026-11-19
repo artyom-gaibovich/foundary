@@ -7,8 +7,9 @@ from uuid import UUID, uuid4
 
 
 class ApplicationError(Exception):
-    def __init__(self, code: str, message: str, status: int = 422):
+    def __init__(self, code: str, message: str, status: int = 422, *, details: tuple[dict, ...] = ()):
         self.code, self.message, self.status = code, message, status
+        self.details = details
         super().__init__(message)
 
 

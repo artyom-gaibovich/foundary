@@ -8,16 +8,16 @@ from foundary.resumes.domain.grammar import SCHEMA
 VALIDATORS = {kind: Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/" + kind}) for kind in ("definition", "document")}
 
 
-def require(condition, reason):
+def require(condition, reason, path="$"):
     if not condition:
-        raise ApplicationError("DOCUMENT_INVALID", reason)
+        raise ApplicationError("DOCUMENT_INVALID", "Проверьте структуру и обязательные значения.", details=({"path": path, "reason": reason},))
 
 
 def shape(value, kind):
     error = next(VALIDATORS[kind].iter_errors(value), None)
     if error:
         path = ".".join(map(str, error.absolute_path)) or "$"
-        raise ApplicationError("STRUCTURE_INVALID" if kind == "definition" else "DOCUMENT_INVALID", "Недопустимая форма: " + path)
+        raise ApplicationError("STRUCTURE_INVALID" if kind == "definition" else "DOCUMENT_INVALID", "Недопустимая форма.", details=({"path": path, "reason": error.validator},))
 
 
 def validate_definition(definition):
@@ -25,22 +25,23 @@ def validate_definition(definition):
     require(len(canonical(definition).encode()) <= 256 * 1024, "definition_size")
     types, sections = definition["types"], definition["sections"]
     require(len({s["key"] for s in sections}) == len(sections), "duplicate_section")
-    for section in sections:
-        require(section["entity_type"] in types, "unknown_section_type")
-    for entity_type in types.values():
+    for i, section in enumerate(sections):
+        require(section["entity_type"] in types, "Неизвестный тип записи.", f"sections.{i}.entity_type")
+    for type_key, entity_type in types.items():
         fields = entity_type["fields"]
         require(len({f["key"] for f in fields}) == len(fields), "duplicate_field")
-        for field in fields:
+        for i, field in enumerate(fields):
+            path = f"types.{type_key}.fields.{i}"
             edge = field["type"] in ("children", "reference")
-            require(edge == ("target_type" in field), "target_type_presence")
+            require(edge == ("target_type" in field), "Укажите тип связанной записи только для связи.", path + ".target_type")
             if edge:
-                require(field["target_type"] in types, "unknown_target_type")
-            require((field["type"] == "enum") == ("enum_values" in field), "enum_presence")
-            require(field.get("min_items", 0) <= field.get("max_items", 500), "cardinality")
-    for binding in definition["bindings"].values():
+                require(field["target_type"] in types, "Неизвестный тип связанной записи.", path + ".target_type")
+            require((field["type"] == "enum") == ("enum_values" in field), "Укажите варианты только для поля выбора.", path + ".enum_values")
+            require(field.get("min_items", 0) <= field.get("max_items", 500), "Минимум превышает максимум.", path + ".min_items")
+    for role, binding in definition["bindings"].items():
         type_key, field_key = binding.split(".")
-        require(type_key in types, "binding_type")
-        require(field_key in {f["key"] for f in types[type_key]["fields"]}, "binding_field")
+        require(type_key in types, "Роль ссылается на неизвестный тип.", f"bindings.{role}")
+        require(field_key in {f["key"] for f in types[type_key]["fields"]}, "Роль ссылается на неизвестное поле.", f"bindings.{role}")
 
 
 def validate_document(definition, document):
@@ -57,63 +58,65 @@ def validate_document(definition, document):
     owners, children = {e: 0 for e in entities}, {e: [] for e in entities}
     roots, count = [], 0
 
-    def links(ids, target_type, owner=None):
-        require(isinstance(ids, list) and len(ids) <= 500, "reference_list")
-        require(all(isinstance(i, str) for i in ids), "reference_id_type")
-        require(len(ids) == len(set(ids)), "duplicate_reference")
-        for eid in ids:
-            require(eid in entities, "dangling_reference")
-            require(entities[eid]["type"] == target_type, "reference_type")
+    def links(ids, target_type, path, owner=None):
+        require(isinstance(ids, list) and len(ids) <= 500, "Ожидается список до 500 ссылок.", path)
+        require(all(isinstance(i, str) for i in ids), "Идентификатор ссылки должен быть строкой.", path)
+        require(len(ids) == len(set(ids)), "Ссылка повторяется.", path)
+        for index, eid in enumerate(ids):
+            require(eid in entities, "Связанная запись отсутствует.", f"{path}.{index}")
+            require(entities[eid]["type"] == target_type, "Связанная запись имеет другой тип.", f"{path}.{index}")
             if owner is not None:
                 owners[eid] += 1
                 children[owner].append(eid)
 
     for key, ids in document["sections"].items():
         section = sections[key]
-        links(ids, section["entity_type"])
-        require(not section["required"] or len(ids) >= 1, "required_section")
-        require(section["repeatable"] or len(ids) <= 1, "singleton_section")
+        links(ids, section["entity_type"], f"sections.{key}")
+        require(not section["required"] or len(ids) >= 1, "Добавьте запись в обязательный раздел.", f"sections.{key}")
+        require(section["repeatable"] or len(ids) <= 1, "Раздел допускает только одну запись.", f"sections.{key}")
         for eid in ids:
             owners[eid] += 1
         roots.extend(ids)
-    for entity in entities.values():
-        require(entity["type"] in definition["types"], "entity_type")
+    for index, entity in enumerate(document["entities"]):
+        entity_path = f"entities.{index}"
+        require(entity["type"] in definition["types"], "Неизвестный тип записи.", entity_path + ".type")
         fields = {f["key"]: f for f in definition["types"][entity["type"]]["fields"]}
-        require(set(entity["values"]) <= set(fields), "unknown_field")
-        require(set(entity["source_refs"]) <= sources, "source_reference")
+        require(set(entity["values"]) <= set(fields), "Запись содержит неизвестное поле.", entity_path + ".values")
+        require(set(entity["source_refs"]) <= sources, "Связанный источник отсутствует.", entity_path + ".source_refs")
         for key, field in fields.items():
+            path = f"{entity_path}.values.{key}"
             if key not in entity["values"]:
-                require(not field["required"], "required_field")
+                require(not field["required"], "Заполните обязательное поле.", path)
                 continue
             value, kind = entity["values"][key], field["type"]
             count += len(value) if isinstance(value, list) else 1
-            require(value is not None, "null_value")
-            require(not field["required"] or (value != "" and value != []), "required_empty")
+            require(value is not None, "Не указывайте null.", path)
+            require(not field["required"] or (value != "" and value != []), "Заполните обязательное поле.", path)
             if kind in ("children", "reference"):
-                links(value, field["target_type"], entity["id"] if kind == "children" else None)
+                links(value, field["target_type"], path, entity["id"] if kind == "children" else None)
             elif kind == "text_list":
-                require(isinstance(value, list), "text_list_type")
-                require(all(isinstance(v, str) and len(v) <= field.get("max_length", 20000) for v in value), "text_list_values")
+                require(isinstance(value, list), "Ожидается список строк.", path)
+                require(all(isinstance(v, str) and len(v) <= field.get("max_length", 20000) for v in value), "Проверьте тип и длину строк списка.", path)
             elif kind == "integer":
-                require(type(value) is int, "integer_type")
+                require(type(value) is int, "Укажите целое число.", path)
             elif kind == "number":
-                require(type(value) in (int, float) and float("-inf") < value < float("inf"), "finite_number")
+                require(type(value) in (int, float) and float("-inf") < value < float("inf"), "Укажите конечное число.", path)
             elif kind == "boolean":
-                require(type(value) is bool, "boolean_type")
+                require(type(value) is bool, "Выберите да или нет.", path)
             else:
-                require(isinstance(value, str), "text_type")
-                require(len(value) <= field.get("max_length", 20000), "text_length")
+                require(isinstance(value, str), "Укажите текст.", path)
+                require(len(value) <= field.get("max_length", 20000), "Текст превышает допустимую длину.", path)
                 try:
                     if kind == "date":
-                        require(datetime.date.fromisoformat(value).isoformat() == value, "date")
+                        require(datetime.date.fromisoformat(value).isoformat() == value, "Укажите дату в формате ГГГГ-ММ-ДД.", path)
                     if kind == "month" and value != "present":
-                        require(len(value) == 7 and datetime.date.fromisoformat(value + "-01").strftime("%Y-%m") == value, "month")
+                        require(len(value) == 7 and datetime.date.fromisoformat(value + "-01").strftime("%Y-%m") == value, "Укажите месяц в формате ГГГГ-ММ или present.", path)
                 except ValueError:
-                    require(False, "date")
+                    require(False, "Укажите дату в формате ГГГГ-ММ-ДД.", path)
                 if kind == "enum":
-                    require(value in field["enum_values"], "enum_value")
+                    require(value in field["enum_values"], "Выберите значение из списка.", path)
             if isinstance(value, list):
-                require(field.get("min_items", 0) <= len(value) <= field.get("max_items", 500), "list_cardinality")
+                require(field.get("min_items", 0) <= len(value) <= field.get("max_items", 500), "Количество значений за пределами настройки.", path)
     require(count <= 50000, "total_values")
     require(all(v == 1 for v in owners.values()), "single_owner")
     visited = set()

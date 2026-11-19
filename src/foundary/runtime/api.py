@@ -17,6 +17,9 @@ from foundary.common import ApplicationError, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
 from foundary.resumes.application.read import ReadVersionInput
 from foundary.settings.application.revisions import SaveSettingsInput, ReadSettingsInput
+from foundary.settings.application.workspaces import (
+    CheckSettingsInput, EditSettingsInput, ResolveInput, ReuseRuleInput, SettingsQuery,
+)
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
 from foundary.files.application.artifacts import SaveFileInput, ReadFileInput
 from foundary.demand.application.vacancies import VacancyInput
@@ -39,6 +42,48 @@ class SettingsBody(AuditBody):
     kind: str
     body: dict
     restored_from: UUID | None = None
+
+
+class WorkspaceBody(AuditBody):
+    kind: str
+    stage: str
+    expected_revision_id: UUID | None
+    body: dict
+
+
+class RestoreWorkspaceBody(AuditBody):
+    kind: str
+    expected_revision_id: UUID
+
+
+class CheckWorkspaceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    definition_id: UUID
+    kind: str
+    body: dict
+
+
+class ResolutionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profession_id: UUID | None = None
+    profile_id: UUID | None = None
+    profile: str = "balance"
+    policy: str | None = None
+    context: dict
+    gap: list[str] = Field(default_factory=list, max_length=500)
+    one_off: list[dict] = Field(default_factory=list, max_length=256)
+    operation_id: UUID | None = None
+    semantic_reviews: list[dict] = Field(default_factory=list, max_length=256)
+
+
+class ReuseRuleBody(AuditBody):
+    expected_revision_id: UUID
+    operation_id: UUID
+    rule: dict
+
+
+def optional_id(value):
+    return str(value) if value is not None else None
 
 
 class SnapshotBody(AuditBody):
@@ -75,7 +120,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
-        return JSONResponse(status_code=error.status, content={"code": error.code, "message": error.message, "details": [], "retryable": error.status == 503, "correlation_id": new_id()})
+        return JSONResponse(status_code=error.status, content={"code": error.code, "message": error.message, "details": error.details, "retryable": error.status == 503, "correlation_id": new_id()})
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
@@ -123,6 +168,51 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
     @app.get("/api/settings/{definition_id}/history")
     def settings_history(definition_id: UUID):
         return {"revisions": json.loads(services.read_settings.execute(ReadSettingsInput(str(definition_id), True)).content_json)}
+
+    @app.get("/api/settings/imported")
+    def imported_settings():
+        return json.loads(services.read_imported_settings.execute())
+
+    @app.get("/api/settings/workspaces")
+    def workspaces():
+        return json.loads(services.query_settings.execute(SettingsQuery()))
+
+    @app.get("/api/settings/workspaces/{definition_id}")
+    def workspace(definition_id: UUID):
+        return json.loads(services.query_settings.execute(SettingsQuery(str(definition_id))))
+
+    @app.get("/api/settings/workspaces/{definition_id}/history")
+    def workspace_history(definition_id: UUID):
+        return json.loads(services.query_settings.execute(SettingsQuery(str(definition_id), True)))
+
+    @app.put("/api/settings/workspaces/{definition_id}", status_code=201)
+    def edit_workspace(definition_id: UUID, body: WorkspaceBody):
+        value = EditSettingsInput(str(definition_id), body.kind, body.stage, optional_id(body.expected_revision_id),
+                                  canonical(body.body), body.actor, body.reason)
+        return json.loads(services.edit_settings.execute(value))
+
+    @app.post("/api/settings/workspaces/{definition_id}/restore/{revision_id}", status_code=201)
+    def restore_workspace(definition_id: UUID, revision_id: UUID, body: RestoreWorkspaceBody):
+        value = EditSettingsInput(str(definition_id), body.kind, "active", str(body.expected_revision_id),
+                                  "{}", body.actor, body.reason, str(revision_id))
+        return json.loads(services.edit_settings.execute(value))
+
+    @app.post("/api/settings/check")
+    def check_workspace(body: CheckWorkspaceBody):
+        return json.loads(services.check_settings.execute(CheckSettingsInput(str(body.definition_id), body.kind, canonical(body.body))))
+
+    @app.post("/api/settings/resolve")
+    def resolve_settings(body: ResolutionBody):
+        value = ResolveInput(optional_id(body.profession_id), optional_id(body.profile_id), body.profile, body.policy,
+                             canonical(body.context), tuple(body.gap), canonical(body.one_off),
+                             optional_id(body.operation_id), canonical(body.semantic_reviews))
+        return json.loads(services.resolve_settings.execute(value))
+
+    @app.post("/api/settings/workspaces/{definition_id}/reuse-rule", status_code=201)
+    def reuse_rule(definition_id: UUID, body: ReuseRuleBody):
+        value = ReuseRuleInput(str(definition_id), str(body.expected_revision_id), str(body.operation_id), canonical(body.rule),
+                               body.actor, body.reason)
+        return json.loads(services.reuse_rule.execute(value))
 
     @app.post("/api/runs/snapshots", status_code=201)
     def snapshot(body: SnapshotBody):
