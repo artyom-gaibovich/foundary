@@ -1,0 +1,18 @@
+{
+  "previousCheckpoint": "03-start-checkpoint.json",
+  "branch": "main",
+  "status": "ready_for_next_change",
+  "completedChanges": 3,
+  "completedTasks": 35,
+  "totalTasks": 135,
+  "completed": ["define-admin-contracts-and-ux", "add-admin-storage-and-runtime", "add-profession-settings-and-rule-editor"],
+  "result": "03-result.md",
+  "verification": "03-orchestrator-acceptance.md",
+  "commit": "ee9e5a0",
+  "openspec": "all_done 10/10, strict validation passed",
+  "checks": {"postgresTestsPassed": 20, "postgresTestsSkippedFromPriorChange": 3, "browserScenarioGroups": 7, "pageErrors": 0},
+  "localRuntime": {"port": 11180, "ready": true, "versionsRead": 6, "unavailableReferences": 13, "importedRules": 114, "testWorkspaces": 0},
+  "migrationNote": "45 карточек исходного реестра требуют явной сверки метода проверки или параметров до активации.",
+  "nextChange": "add-durable-operation-execution",
+  "nextTask": "FNDR-011"
+}
