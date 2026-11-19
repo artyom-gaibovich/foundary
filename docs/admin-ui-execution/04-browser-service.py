@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import signal
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -35,6 +36,11 @@ class CancellableExecutor:
         return result(kind="cover_letter")
 
 
+def terminate(signum, frame):
+    # Uvicorn повторно доставляет SIGTERM после завершения ASGI lifespan.
+    raise SystemExit(0)
+
+
 def run(db, files_root):
     services = build_services(db, files_root)
     ops = Operations(db, files_root, contracts.__wrapped__())
@@ -62,6 +68,7 @@ def run(db, files_root):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     values = {}
     keys = {"ADMIN_PG_USER", "ADMIN_PG_PASSWORD", "ADMIN_PG_DATABASE", "ADMIN_PG_PORT"}
     for line in (ROOT / ".env").read_text().splitlines():
@@ -74,6 +81,7 @@ if __name__ == "__main__":
     with connect(make_conninfo(**source), autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     try:
+        print(f"Одноразовая база стенда: {name}", flush=True)
         db = Database(make_conninfo(**{**source, "dbname": name}))
         migrate(db, ROOT / "migrations/admin")
         with db.connection() as conn:
