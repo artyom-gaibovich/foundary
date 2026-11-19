@@ -5,7 +5,7 @@ from typing import Protocol
 from foundary.common import ApplicationError, Audit, canonical, checksum, require_uuid
 
 FORBIDDEN = {"api_key", "apikey", "password", "authorization", "cookie", "cookies", "lease_token", "access_token", "refresh_token", "ciphertext", "master_key", "session_path", "credential"}
-EXECUTOR_FIELDS = {"kind", "adapter_type", "connection_id", "revision_id", "model", "endpoint", "parameters", "prompt_version", "methodology_version", "algorithm_version", "response_schema_version"}
+EXECUTOR_FIELDS = {"kind", "adapter_type", "connection_id", "revision_id", "model", "endpoint", "parameters", "prompt_version", "methodology_version", "algorithm_version", "response_schema_version", "credential_required"}
 
 
 def safe_context(value):
@@ -26,6 +26,7 @@ class RunSnapshot:
     body_json: str
     checksum: str
     audit: Audit
+    managed_executor: bool = False
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,7 @@ class ArtifactWriteRepository(Protocol):
     def append(self, artifact: RunArtifact) -> None: ...
 
 
-def create_snapshot(snapshot_id, operation_id, body, actor, reason):
+def create_snapshot(snapshot_id, operation_id, body, actor, reason, *, managed_executor=False):
     require_uuid(snapshot_id)
     require_uuid(operation_id)
     required = {"format_version", "operation_kind", "generated_at", "source_document", "source_files", "definition", "effective_rules", "profile", "policy", "demand", "executor", "response_schema_version"}
@@ -55,6 +56,8 @@ def create_snapshot(snapshot_id, operation_id, body, actor, reason):
     executor = body["executor"]
     if not isinstance(executor, dict) or set(executor) - EXECUTOR_FIELDS or not {"kind", "adapter_type", "connection_id", "model", "parameters"} <= set(executor):
         raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Недопустимые поля конфигурации исполнителя.")
+    if "credential_required" in executor and type(executor["credential_required"]) is not bool:
+        raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Недопустимая настройка ключа подключения.")
     if not isinstance(executor["parameters"], dict) or set(executor["parameters"]) - {"temperature", "top_p", "max_tokens", "seed"}:
         raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Неподдержанные параметры генерации.")
     from urllib.parse import urlsplit
@@ -77,7 +80,7 @@ def create_snapshot(snapshot_id, operation_id, body, actor, reason):
         if key in {"max_tokens", "seed"} and type(value) is not int:
             raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Лимит и seed должны быть целыми числами.")
     safe_context(body)
-    return RunSnapshot(snapshot_id, operation_id, canonical(body), checksum(body), Audit(actor, reason))
+    return RunSnapshot(snapshot_id, operation_id, canonical(body), checksum(body), Audit(actor, reason), managed_executor)
 
 
 def create_artifact(artifact_id, snapshot_id, kind, body, actor, reason):

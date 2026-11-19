@@ -11,7 +11,7 @@ class PostgresSnapshotWriter:
 
     def append(self, snapshot):
         with self.db.connection(write=True) as conn:
-            conn.execute("INSERT INTO run_snapshots(snapshot_id,operation_id,body,checksum,actor,reason) VALUES (%s,%s,%s,%s,%s,%s)", (snapshot.snapshot_id, snapshot.operation_id, Jsonb(json.loads(snapshot.body_json)), snapshot.checksum, snapshot.audit.actor, snapshot.audit.reason))
+            conn.execute("INSERT INTO run_snapshots(snapshot_id,operation_id,body,checksum,actor,reason,managed_executor) VALUES (%s,%s,%s,%s,%s,%s,%s)", (snapshot.snapshot_id, snapshot.operation_id, Jsonb(json.loads(snapshot.body_json)), snapshot.checksum, snapshot.audit.actor, snapshot.audit.reason, snapshot.managed_executor))
 
 
 class PostgresArtifactWriter:

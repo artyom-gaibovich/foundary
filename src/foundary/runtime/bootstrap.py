@@ -1,6 +1,19 @@
 """Корень сборки приложения: конкретные адаптеры подставляются только здесь."""
 
 from dataclasses import dataclass
+import os
+from foundary.runs.application.connections import (
+    CheckConnectionUseCase, ConnectionAvailability, EditConnectionUseCase, FreezeConnectionUseCase,
+    ReadConnectionsUseCase,
+)
+from foundary.runs.domain.connection import CODEX, PROVIDER
+from foundary.runs.domain.model_result import SUPPORTED_KINDS
+from foundary.runs.infrastructure.connections import (
+    PostgresConnectionReader, PostgresConnectionWriter, PostgresRunnerReader, PostgresRunnerWriter,
+)
+from foundary.runs.infrastructure.model_provider import OpenAIChatProvider
+from foundary.runs.infrastructure.vault import LocalCredentialVault
+from foundary.runs.infrastructure.worker import StageWorker
 from foundary.common import ApplicationError
 from foundary.resumes.application.accept import AcceptVersionUseCase
 from foundary.resumes.application.accept_result import AcceptResumeResultUseCase
@@ -21,7 +34,9 @@ from foundary.runs.application.execution import (
     RetryOperationUseCase, StageQueue,
 )
 from foundary.runs.infrastructure.acceptance import PostgresAcceptanceOutbox
-from foundary.runs.infrastructure.execution import PostgresOperationCommands, PostgresStageQueue
+from foundary.runs.infrastructure.execution import (
+    PostgresOperationCommands, PostgresOperationPreparationReader, PostgresStageQueue,
+)
 from foundary.runs.infrastructure.execution_read import PostgresOperationReader
 from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
 from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
@@ -65,9 +80,31 @@ class Services:
     decide_operation: DecideOperationUseCase
     stage_queue: StageQueue
     deliver_acceptance_events: DeliverAcceptanceEventsUseCase
+    read_connections: ReadConnectionsUseCase
+    edit_connection: EditConnectionUseCase
+    check_connection: CheckConnectionUseCase
+    runner_presence: PostgresRunnerReader
+    runner_writer: PostgresRunnerWriter
+    runner_queue: StageQueue
 
 
-def build_services(db, files_root):
+def build_provider(db, master_key_path=None):
+    reader = PostgresConnectionReader(db)
+    vault = LocalCredentialVault(master_key_path or os.environ.get("FOUNDARY_MASTER_KEY_FILE"))
+    return reader, vault, OpenAIChatProvider(reader, vault)
+
+
+def build_provider_worker(db, worker_id):
+    _, _, provider = build_provider(db)
+    queue = PostgresStageQueue(db, adapter_type=PROVIDER)
+    return StageWorker(queue, worker_id, dict.fromkeys(SUPPORTED_KINDS, provider))
+
+
+def build_services(db, files_root, *, master_key_path=None):
+    connections, vault, provider = build_provider(db, master_key_path)
+    connection_writer = PostgresConnectionWriter(db)
+    runner_presence = PostgresRunnerReader(db)
+    availability = ConnectionAvailability(connections, runner_presence, vault, provider)
     settings = PostgresSettingsReader(db)
     reader = PostgresVersionReader(db)
     workspaces = PostgresWorkspaceReader(db)
@@ -86,14 +123,14 @@ def build_services(db, files_root):
         resolve_settings=ResolveSettingsUseCase(workspaces),
         reuse_rule=ReuseRuleUseCase(workspaces, edit_settings),
         read_imported_settings=ReadImportedSettingsUseCase(PostgresImportedSettingsReader(db)),
-        save_snapshot=SaveSnapshotUseCase(PostgresSnapshotWriter(db)),
+        save_snapshot=SaveSnapshotUseCase(PostgresSnapshotWriter(db), FreezeConnectionUseCase(connections)),
         save_artifact=SaveArtifactUseCase(PostgresArtifactWriter(db)),
         read_context=ReadContextUseCase(run_reader),
         save_file=SaveFileUseCase(LocalFileWriter(db, files_root)),
         read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
         read_vacancies=ReadVacanciesUseCase(ClickHouseVacancyReader()),
         read_unavailable=ReadUnavailableUseCase(run_reader),
-        prepare_operation=PrepareOperationUseCase(commands),
+        prepare_operation=PrepareOperationUseCase(commands, PostgresOperationPreparationReader(db), availability),
         read_operations=ReadOperationsUseCase(PostgresOperationReader(db)),
         cancel_operation=CancelOperationUseCase(commands),
         retry_operation=RetryOperationUseCase(commands),
@@ -102,4 +139,10 @@ def build_services(db, files_root):
         deliver_acceptance_events=DeliverAcceptanceEventsUseCase(
             PostgresAcceptanceOutbox(db), AcceptResumeResultUseCase(settings, version_writer, reader),
         ),
+        read_connections=ReadConnectionsUseCase(connections, availability),
+        edit_connection=EditConnectionUseCase(connections, connection_writer, vault),
+        check_connection=CheckConnectionUseCase(connections, connection_writer, availability),
+        runner_presence=runner_presence,
+        runner_writer=PostgresRunnerWriter(db),
+        runner_queue=PostgresStageQueue(db, adapter_type=CODEX),
     )

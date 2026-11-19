@@ -14,7 +14,7 @@ from uuid import UUID
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, FileResponse
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from foundary.common import ApplicationError, Audit, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
 from foundary.resumes.application.read import ReadVersionInput
@@ -22,6 +22,8 @@ from foundary.settings.application.revisions import SaveSettingsInput, ReadSetti
 from foundary.settings.application.workspaces import (
     CheckSettingsInput, EditSettingsInput, ResolveInput, ReuseRuleInput, SettingsQuery,
 )
+from foundary.runs.application.connections import SaveConnection
+from foundary.runtime.runner_api import runner_routes
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
 from foundary.runs.application.execution import (
     DecideOperationInput, Decision, OperationActionInput, PrepareOperationInput, ReadOperationsInput, StageDefinition,
@@ -92,10 +94,22 @@ def optional_id(value):
     return str(value) if value is not None else None
 
 
+class ConnectionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=140)
+    adapter_type: str = Field(max_length=100)
+    model: str = Field(max_length=160)
+    endpoint: str | None = Field(default=None, max_length=2048)
+    expected_revision: UUID | None = None
+    new_key: SecretStr | None = Field(default=None, max_length=4096, repr=False)
+    clear_key: bool = False
+
+
 class SnapshotBody(AuditBody):
     snapshot_id: UUID
     operation_id: UUID
     body: dict
+    connection_id: UUID | None = None
 
 
 class ArtifactBody(AuditBody):
@@ -143,7 +157,8 @@ class FileBody(BaseModel):
     snapshot_id: UUID | None = None
 
 
-def create_app(services, *, readiness, storage_status, static_dir=None, execution_maintenance=False):
+def create_app(services, *, readiness, storage_status, static_dir=None, execution_maintenance=False,
+               runner_token_file=None):
     async def maintain_execution():
         while True:
             try:
@@ -170,6 +185,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
                     await maintenance
 
     app = FastAPI(title="foundary", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+    app.include_router(runner_routes(services, runner_token_file))
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
@@ -267,9 +283,35 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
                                body.actor, body.reason)
         return json.loads(services.reuse_rule.execute(value))
 
+    @app.get("/api/connections")
+    def connections():
+        return services.read_connections.execute()
+
+    def connection_command(body):
+        key = body.new_key.get_secret_value() if body.new_key else None
+        return SaveConnection(body.name, body.adapter_type, body.model, body.endpoint,
+                              optional_id(body.expected_revision), key, body.clear_key)
+
+    @app.post("/api/connections", status_code=201)
+    def add_connection(body: ConnectionBody):
+        return services.edit_connection.save(new_id(), connection_command(body))
+
+    @app.put("/api/connections/{connection_id}")
+    def edit_connection(connection_id: UUID, body: ConnectionBody):
+        return services.edit_connection.save(str(connection_id), connection_command(body))
+
+    @app.delete("/api/connections/{connection_id}", status_code=204)
+    def delete_connection(connection_id: UUID, expected_revision: UUID):
+        services.edit_connection.delete(str(connection_id), str(expected_revision))
+
+    @app.post("/api/connections/{connection_id}/check")
+    def check_connection(connection_id: UUID):
+        return services.check_connection.execute(str(connection_id))
+
     @app.post("/api/runs/snapshots", status_code=201)
     def snapshot(body: SnapshotBody):
-        return asdict(services.save_snapshot.execute(SaveSnapshotInput(str(body.snapshot_id), str(body.operation_id), canonical(body.body), body.actor, body.reason)))
+        return asdict(services.save_snapshot.execute(SaveSnapshotInput(str(body.snapshot_id), str(body.operation_id), canonical(body.body), body.actor, body.reason,
+                                                                     optional_id(body.connection_id))))
 
     @app.post("/api/runs/artifacts", status_code=201)
     def artifact(body: ArtifactBody):
@@ -361,4 +403,4 @@ def application():
             unavailable = conn.execute("SELECT count(*) AS n FROM legacy_unavailable_references").fetchone()["n"]
         return {"backend": runtime["backend"], "switched_at": runtime["switched_at"], "versions": count, "demand_source": "clickhouse", "unavailable_references": unavailable}
 
-    return create_app(build_services(db, os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")), readiness=lambda: db.ready(os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")), storage_status=storage_status, static_dir=os.environ.get("FOUNDARY_STATIC_DIR"), execution_maintenance=True)
+    return create_app(build_services(db, os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")), readiness=lambda: db.ready(os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")), storage_status=storage_status, static_dir=os.environ.get("FOUNDARY_STATIC_DIR"), execution_maintenance=True, runner_token_file=os.environ.get("FOUNDARY_RUNNER_TOKEN_FILE"))

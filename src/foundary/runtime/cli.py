@@ -5,7 +5,10 @@ import json
 import os
 from pathlib import Path
 import sys
-from foundary.common import ApplicationError, canonical
+from time import sleep
+from psycopg import OperationalError
+from foundary.common import ApplicationError, canonical, new_id
+from foundary.runs.domain.execution import POLL
 from foundary.storage.postgres import Database
 from foundary.storage.migrations import migrate
 from foundary.storage.legacy import ClickHouseSource, analyze, copy_rows, verify, cutover
@@ -16,13 +19,30 @@ from foundary.demand.infrastructure.clickhouse import clickhouse_client
 
 def parser():
     p = argparse.ArgumentParser(description="Хранение и безопасный перенос foundary")
-    p.add_argument("command", choices=["migrate", "analyze", "copy", "verify", "cutover", "backup", "restore"])
+    p.add_argument("command", choices=["migrate", "analyze", "copy", "verify", "cutover", "backup", "restore", "provider-worker"])
     p.add_argument("--report", type=Path)
     p.add_argument("--expected-report-hash")
     p.add_argument("--confirm-source-quiesced", action="store_true")
     p.add_argument("--directory", type=Path)
     p.add_argument("--unavailable-manifest", type=Path)
     return p
+
+
+def run_provider_worker(db, migrations):
+    from foundary.runtime.bootstrap import build_provider_worker
+
+    db.ready(migrations)
+    worker = build_provider_worker(db, f"provider-{new_id()}")
+    try:
+        while True:
+            try:
+                if worker.run_one():
+                    continue
+            except OperationalError:
+                pass
+            sleep(POLL)
+    except KeyboardInterrupt:
+        return 0
 
 
 def main():
@@ -32,6 +52,8 @@ def main():
     migrations = os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")
     try:
         manifest = json.loads(args.unavailable_manifest.read_text()) if args.unavailable_manifest else None
+        if args.command == "provider-worker":
+            return run_provider_worker(db, migrations)
         if args.command == "migrate":
             migrate(db, migrations)
             result = {"migrated": True}

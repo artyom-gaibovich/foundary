@@ -4,6 +4,7 @@ import json
 from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, Audit, canonical, checksum, new_id
+from foundary.runs.domain.model_result import validate_payload
 from foundary.runs.domain.execution import (
     AttemptAuthority, ERROR_MESSAGES, LEASE, STAGE_TIMEOUT, StageLease,
     assert_request_hash, assert_result_hash, cancelled_error, check_transition,
@@ -83,6 +84,29 @@ def snapshot(conn, snapshot_id):
     return row
 
 
+def verify_operation_snapshot(value, context):
+    if (str(context["operation_id"]) != value.operation_id or context["checksum"] != value.snapshot_hash
+            or context["body"].get("operation_kind") != value.operation_type):
+        raise ApplicationError("PLAN_STALE", "Снимок и тип операции не совпадают с подготовленным входом.", 409)
+
+
+class PostgresOperationPreparationReader:
+    def __init__(self, db):
+        self.db = db
+
+    def pending_executor(self, value):
+        with self.db.connection() as conn:
+            context = snapshot(conn, value.snapshot_id)
+            verify_operation_snapshot(value, context)
+            existing = conn.execute("""
+                SELECT input_hash FROM run_operations WHERE operation_type=%s AND request_id=%s
+                """, (value.operation_type, value.request_id)).fetchone()
+            if existing:
+                assert_request_hash(existing["input_hash"], value.input_hash)
+                return None
+        return context["body"]["executor"] if context["managed_executor"] else None
+
+
 class PostgresOperationCommands:
     def __init__(self, db):
         self.db = db
@@ -90,9 +114,7 @@ class PostgresOperationCommands:
     def prepare(self, value):
         with self.db.connection(write=True) as conn:
             context = snapshot(conn, value.snapshot_id)
-            if (str(context["operation_id"]) != value.operation_id or context["checksum"] != value.snapshot_hash
-                    or context["body"].get("operation_kind") != value.operation_type):
-                raise ApplicationError("PLAN_STALE", "Снимок и тип операции не совпадают с подготовленным входом.", 409)
+            verify_operation_snapshot(value, context)
             created = conn.execute("""
                 INSERT INTO run_operations(operation_id,snapshot_id,operation_type,request_id,input_hash,status,actor,reason)
                 VALUES (%s,%s,%s,%s,%s,'preparing',%s,%s)
@@ -206,21 +228,25 @@ class PostgresOperationCommands:
 
 
 class PostgresStageQueue:
-    def __init__(self, db, *, lease=LEASE, stage_timeout=STAGE_TIMEOUT):
+    def __init__(self, db, *, lease=LEASE, stage_timeout=STAGE_TIMEOUT, adapter_type=None):
         self.db = db
+        self.adapter_type = adapter_type
         self.lease = lease
         self.stage_timeout = stage_timeout
 
-    def claim(self, worker_id, supported_kinds):
+    def claim(self, worker_id, supported_kinds, models=None):
         if not worker_id.strip() or len(worker_id) > 180:
             raise ApplicationError("OPERATION_INPUT_INVALID", "Укажите идентификатор исполнителя.")
         with self.db.connection(write=True) as conn:
             op = conn.execute("""
-                SELECT o.* FROM run_operations o
+                SELECT o.* FROM run_operations o JOIN run_snapshots c USING (snapshot_id)
                 JOIN run_stages s ON s.operation_id=o.operation_id AND s.status='ready'
                 WHERE o.status='queued' AND s.available_at<=clock_timestamp() AND s.kind=ANY(%s)
+                    AND CASE WHEN %s::text IS NULL THEN NOT c.managed_executor
+                        ELSE c.managed_executor AND c.body#>>'{executor,adapter_type}'=%s END
+                    AND (%s::text[] IS NULL OR c.body#>>'{executor,model}'=ANY(%s::text[]))
                 ORDER BY s.available_at,o.created_at,o.operation_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED
-                """, (list(supported_kinds),)).fetchone()
+                """, (list(supported_kinds), self.adapter_type, self.adapter_type, models, models)).fetchone()
             if op is None:
                 return None
             now = database_time(conn)
@@ -265,9 +291,12 @@ class PostgresStageQueue:
                               canonical(results), canonical(decisions), (expires_at - now).total_seconds(),
                               (deadline - now).total_seconds())
 
-    @staticmethod
-    def _authority(conn, authority):
+    def _authority(self, conn, authority):
         op = operation(conn, authority.operation_id)
+        context = snapshot(conn, op["snapshot_id"])
+        adapter = context["body"]["executor"]["adapter_type"] if context["managed_executor"] else None
+        if adapter != self.adapter_type:
+            stale_attempt()
         stage = conn.execute("SELECT * FROM run_stages WHERE stage_id=%s AND operation_id=%s",
                              (authority.stage_id, authority.operation_id)).fetchone()
         attempt = conn.execute("""
@@ -316,6 +345,8 @@ class PostgresStageQueue:
                 if attempt["status"] != "running":
                     stale_attempt()
             result = validate_result(stage["kind"], result_json)
+            if self.adapter_type:
+                validate_payload(stage["kind"], result["payload"])
             output = checksum(result)
             if attempt["status"] == "succeeded":
                 assert_result_hash(attempt["output_checksum"], output)

@@ -42,6 +42,12 @@ INITIAL = {"operation": "preparing", "stage": "pending", "attempt": "leased"}
 ERROR_MESSAGES = {
     "LEASE_EXPIRED": "Аренда истекла. Исполнитель больше не может сохранить ответ.",
     "STAGE_DEADLINE": "Истекло общее время выполнения этапа.",
+    "PROVIDER_UNAUTHORIZED": "Провайдер отклонил доступ. Проверьте ключ и права модели.",
+    "PROVIDER_ADDRESS_INVALID": "Проверьте полный адрес API и доступность указанной модели.",
+    "CREDENTIAL_STORE_LOCKED": "Хранилище ключей закрыто. Проверьте файл master key.",
+    "CREDENTIAL_REQUIRED": "Введите сохранённый ключ подключения для повтора.",
+    "CREDENTIAL_ENDPOINT_CHANGED": "Ключ для адреса из снимка недоступен. Выберите подключение в новом запуске.",
+    "RUNNER_UNAUTHORIZED": "Codex потерял авторизацию. Выполните codex login на хосте.",
     "EXECUTOR_TIMEOUT": "Исполнитель не ответил за отведённое время.",
     "EXECUTOR_NETWORK": "Связь с исполнителем прервалась.",
     "EXECUTOR_RATE_LIMIT": "Исполнитель временно ограничил число запросов.",

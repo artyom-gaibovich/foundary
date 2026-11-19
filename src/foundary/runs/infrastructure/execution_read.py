@@ -35,6 +35,7 @@ class PostgresOperationReader:
             op = conn.execute("""
                 SELECT o.*,snapshot.checksum AS snapshot_hash,
                        snapshot.body#>>'{executor,model}' AS model,
+                       CASE WHEN snapshot.managed_executor THEN snapshot.body#>'{executor}' END AS executor,
                        snapshot.body#>>'{source_document,version_id}' AS source_version_id
                 FROM run_operations o JOIN run_snapshots snapshot USING (snapshot_id)
                 WHERE o.operation_id=%s

@@ -98,6 +98,8 @@ services:
       FOUNDARY_FILES_DIR: ${ADMIN_FILES_DIR}
       FOUNDARY_MIGRATIONS_DIR: ${ADMIN_MIGRATIONS_DIR}
       FOUNDARY_STATIC_DIR: ${ADMIN_STATIC_DIR}
+      FOUNDARY_MASTER_KEY_FILE: ${ADMIN_MASTER_KEY_PATH_IN_CONTAINER:-/run/foundary-secrets/master.key}
+      FOUNDARY_RUNNER_TOKEN_FILE: ${ADMIN_RUNNER_TOKEN_PATH_IN_CONTAINER:-/run/foundary-secrets/runner.token}
       FOUNDARY_CH_HOST: ${CLICKHOUSE_HOST}
       FOUNDARY_CH_PORT: ${ADMIN_CH_INTERNAL_PORT}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
@@ -126,6 +128,7 @@ services:
     volumes:
       - foundary-admin-files:/var/lib/foundary/files
       - foundary-admin-backups:/var/lib/foundary/backups
+      - ${ADMIN_RUNTIME_SECRETS_DIR:-./secrets/admin-runtime}:/run/foundary-secrets:ro
     depends_on:
       foundary-postgres-init:
         condition: service_completed_successfully
@@ -134,6 +137,22 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+    networks:
+      - foundary-net
+
+  foundary-admin-worker:
+    image: ${ADMIN_APP_IMAGE}
+    container_name: foundary-admin-worker
+    working_dir: /srv/foundary
+    user: foundary
+    restart: unless-stopped
+    environment: *admin-environment
+    command: ["foundary-admin", "provider-worker"]
+    volumes:
+      - ${ADMIN_RUNTIME_SECRETS_DIR:-./secrets/admin-runtime}:/run/foundary-secrets:ro
+    depends_on:
+      foundary-admin-api:
+        condition: service_healthy
     networks:
       - foundary-net
 

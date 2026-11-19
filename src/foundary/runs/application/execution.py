@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from foundary.common import Audit, view_json
+from foundary.runs.application.connections import ConnectionAvailability
 from foundary.runs.domain.execution import (
     AttemptAuthority, Decision, OperationDefinition, StageDefinition, StageLease, prepare_operation,
 )
@@ -24,6 +25,10 @@ class StageQueue(Protocol):
     def fail(self, authority: AttemptAuthority, error_code: str) -> None: ...
     def acknowledge_cancel(self, authority: AttemptAuthority) -> None: ...
     def recover_expired(self) -> int: ...
+
+
+class OperationPreparationReader(Protocol):
+    def pending_executor(self, operation: OperationDefinition) -> dict | None: ...
 
 
 class OperationReader(Protocol):
@@ -64,12 +69,18 @@ class ReadOperationsInput:
 
 
 class PrepareOperationUseCase:
-    def __init__(self, commands: OperationCommands):
+    def __init__(self, commands: OperationCommands, preparation: OperationPreparationReader,
+                 availability: ConnectionAvailability):
         self.commands = commands
+        self.preparation = preparation
+        self.availability = availability
 
     def execute(self, value: PrepareOperationInput) -> str:
         operation = prepare_operation(value.operation_id, value.snapshot_id, value.snapshot_hash, value.operation_type,
                                       value.request_id, value.stages, Audit(value.actor, value.reason))
+        executor = self.preparation.pending_executor(operation)
+        if executor is not None:
+            self.availability.require_ready(executor, tuple(stage.kind for stage in value.stages))
         return self.commands.prepare(operation)
 
 

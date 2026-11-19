@@ -296,10 +296,10 @@ hh-login: ## Интерактивный вход на hh.ru (сессия secret
 .PHONY: admin-up admin-stop admin-migrate admin-analyze admin-copy admin-verify admin-cutover admin-backup admin-restore admin-test
 
 admin-up: ## Безопасный старт админки и ClickHouse без старого TRUNCATE-init
-	$(COMPOSE_DB) up -d --build foundary-clickhouse foundary-admin-api
+	$(COMPOSE_DB) up -d --build foundary-clickhouse foundary-admin-api foundary-admin-worker
 
 admin-stop: ## Остановить админку и PostgreSQL, сохранив постоянные тома
-	$(COMPOSE_DB) stop foundary-admin-api foundary-postgres
+	$(COMPOSE_DB) stop foundary-admin-worker foundary-admin-api foundary-postgres
 
 admin-migrate: ## Применить неразрушающие миграции PostgreSQL
 	$(COMPOSE_DB) run --rm --no-deps foundary-postgres-init
