@@ -1,0 +1,25 @@
+{
+  "previousCheckpoint": "04-start-checkpoint.json",
+  "branch": "main",
+  "status": "ready_for_next_change",
+  "completedChanges": 4,
+  "completedTasks": 45,
+  "totalTasks": 135,
+  "completed": ["define-admin-contracts-and-ux", "add-admin-storage-and-runtime", "add-profession-settings-and-rule-editor", "add-durable-operation-execution"],
+  "result": "04-result.md",
+  "diagnostics": "04-operations.md",
+  "implementationCommit": "4b0ac5e",
+  "resultCommit": "7ecb8e8",
+  "checks": {
+    "openspec": "all_done 10/10, strict PASS",
+    "postgresTestsPassed": 29,
+    "conditionalLegacyTestsSkipped": 3,
+    "browserScenarioGroups": 7,
+    "browserPageErrors": 0,
+    "independentBrowser": "Сохранённая операция открылась после reload, 390px без переполнения, lease_token отсутствует в projection.",
+    "localRuntime": "Миграция 006 применена, 11180 ready. 6 документов, 13 недоступных ссылок, 114 правил, 0 тестовых операций."
+  },
+  "workingTreeNote": "Изменённый PRODUCT.md и untracked .DS_Store принадлежат рабочему дереву пользователя и оставлены вне коммитов change.",
+  "nextChange": "add-model-connections-and-codex-runner",
+  "nextTask": "FNDR-012"
+}
