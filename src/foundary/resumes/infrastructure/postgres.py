@@ -13,9 +13,41 @@ class PostgresVersionWriter:
     def append(self, version):
         try:
             with self.db.connection(write=True) as conn:
-                conn.execute("INSERT INTO resume_versions(version_id,resume_id,candidate_id,structure_revision_id,parent_version_id,body,checksum,actor,reason) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", (version.version_id, version.resume_id, version.candidate_id, version.structure_revision_id, version.parent_version_id, Jsonb(json.loads(version.document_json)), version.checksum, version.audit.actor, version.audit.reason))
+                self._insert(conn, version)
         except UniqueViolation:
             raise ApplicationError("VERSION_IMMUTABLE", "Версия уже принята. Создайте новую редакцию.", 409) from None
+
+    def append_from_result(self, version, operation_id, decision_id, request_hash):
+        try:
+            with self.db.connection(write=True) as conn:
+                key = f"resume-acceptance/{operation_id}/{decision_id}"
+                conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (key,))
+                receipt = conn.execute("""
+                    SELECT version_id, request_hash FROM resume_acceptance_receipts
+                    WHERE operation_id=%s AND decision_id=%s
+                    """, (operation_id, decision_id)).fetchone()
+                if receipt:
+                    if receipt["request_hash"] != request_hash:
+                        raise ApplicationError("REQUEST_MISMATCH", "Решение уже сохранило версию с другим содержимым.", 409)
+                    return str(receipt["version_id"])
+                self._insert(conn, version)
+                conn.execute("""
+                    INSERT INTO resume_acceptance_receipts(operation_id,decision_id,request_hash,version_id)
+                    VALUES (%s,%s,%s,%s)
+                    """, (operation_id, decision_id, request_hash, version.version_id))
+                return version.version_id
+        except UniqueViolation:
+            raise ApplicationError("VERSION_IMMUTABLE", "Идентификатор версии уже занят.", 409) from None
+
+    @staticmethod
+    def _insert(conn, version):
+        conn.execute("""
+            INSERT INTO resume_versions(version_id,resume_id,candidate_id,structure_revision_id,parent_version_id,
+                                        body,checksum,actor,reason)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            """, (version.version_id, version.resume_id, version.candidate_id, version.structure_revision_id,
+                  version.parent_version_id, Jsonb(json.loads(version.document_json)), version.checksum,
+                  version.audit.actor, version.audit.reason))
 
 
 class PostgresVersionReader:

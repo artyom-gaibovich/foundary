@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SettingsPage, type NavigationGuard } from './settings/SettingsPage';
+import { OperationsPage } from './operations/OperationsPage';
 
 type Entity = { id: string; type: string; values: Record<string, unknown>; source_refs: string[] };
 type Document = { version_id: string; sections: Record<string, string[]>; entities: Entity[]; structure_revision_id: string };
@@ -63,12 +64,13 @@ function ResumeDocument({ version }: { version: Version }) {
   </article>;
 }
 
-type Route = 'resume' | 'demand' | 'professions' | 'rules';
+type Route = 'resume' | 'demand' | 'professions' | 'rules' | 'operations';
 const routes: Record<Route, { title: string; path: string }> = {
   resume: { title: 'Резюме', path: '/' },
   professions: { title: 'Направления', path: '/settings/professions' },
   rules: { title: 'Правила и профили', path: '/settings/rules' },
   demand: { title: 'Вакансии и выборки', path: '/demand' },
+  operations: { title: 'Операции', path: '/operations' },
 };
 const currentRoute = () => (Object.keys(routes) as Route[]).find(route => routes[route].path === location.pathname) ?? 'resume';
 
@@ -96,7 +98,7 @@ export function App() {
     return () => window.removeEventListener('popstate', pop);
   }, [route]);
   const [revision, setRevision] = useState(0);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('version') ?? undefined);
   const [menu, setMenu] = useState(false);
   const status = useData<Storage>('/api/storage', revision);
   const resumes = useData<{ versions: Version[] }>('/api/versions', revision);
@@ -108,7 +110,7 @@ export function App() {
   return <><a className="skip-link" href="#main">К содержимому</a><div className={`shell ${menu ? 'menu-open' : ''}`}>
     <aside className="sidebar" id="navigation"><div className="brand">foundary</div><nav aria-label="Основная навигация">{(Object.keys(routes) as Route[]).map(key => <button key={key} aria-current={route === key ? 'page' : undefined} onClick={() => navigate(key)}>{routes[key].title}</button>)}</nav><p className="sidebar-footer">Локальное рабочее пространство<br />Один оператор</p></aside>
     <div className="workspace"><header className="toolbar"><button className="menu-button" aria-controls="navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}>Навигация</button><span>Рабочее пространство</span><span className="status">{status.value?.backend === 'postgres' ? 'Данные сохранены локально' : status.loading ? 'Проверяем хранение…' : 'Перенос ожидает проверки'}</span></header>
-      <main id="main" tabIndex={-1}>{editing ? <SettingsPage key={route} professions={route === 'professions'} guard={guard} /> : <><div className="heading"><div><h1>{route === 'resume' ? 'Сохранённые резюме' : 'Готовые вакансии'}</h1><p>{route === 'resume' ? 'Принятые версии, содержание и происхождение.' : 'Спрос из существующего источника вакансий.'}</p></div><button onClick={retry}>Обновить</button></div>
+      <main id="main" tabIndex={-1}>{route === 'operations' ? <OperationsPage /> : editing ? <SettingsPage key={route} professions={route === 'professions'} guard={guard} /> : <><div className="heading"><div><h1>{route === 'resume' ? 'Сохранённые резюме' : 'Готовые вакансии'}</h1><p>{route === 'resume' ? 'Принятые версии, содержание и происхождение.' : 'Спрос из существующего источника вакансий.'}</p></div><button onClick={retry}>Обновить</button></div>
       <StateMessage state={status} retry={retry} />{status.value?.backend === 'pending' && <div className="notice" role="status">Перенос ещё не проверен. Сохранение новых данных станет доступно после сверки источника.</div>}
       {Boolean(status.value?.unavailable_references) && <div className="notice" role="status">В исходной истории {status.value?.unavailable_references} ссылок на отсутствующие версии. Все исходные метки сохранены. <a href="/api/history/unavailable" target="_blank" rel="noreferrer">Просмотреть недоступные ссылки</a></div>}
       {route === 'resume' ? <><StateMessage state={resumes} retry={retry} />{!resumes.loading && !resumes.error && (versions.length ? <div className="resume-layout"><nav aria-label="Принятые версии" className="versions">{versions.map(version => <button aria-current={current?.version_id === version.version_id ? 'true' : undefined} key={version.version_id} onClick={() => setSelected(version.version_id)}><strong>{String(version.body.entities.find(e => e.type === 'resume' || e.type === 'person')?.values.full_name ?? version.body.entities.find(e => e.type === 'person')?.values.name ?? 'Резюме')}</strong><time dateTime={version.accepted_at}>{new Date(version.accepted_at).toLocaleDateString('ru-RU')}</time><span>{version.reason}</span></button>)}</nav>{current && <ResumeDocument key={current.version_id} version={current} />}</div> : <section className="empty"><h2>Пока нет принятых резюме</h2><p>Здесь появятся версии после переноса исходных данных или принятия резюме.</p><button onClick={retry}>Проверить наличие данных</button></section>)}</> : <><StateMessage state={vacancies} retry={retry} />{!vacancies.loading && !vacancies.error && (vacancies.value?.vacancies?.length ? <div className="vacancies">{vacancies.value.vacancies.map(v => <article key={v.vacancy_id}><h2>{v.title ?? 'Без названия'}</h2><p className="muted">{v.employer ?? 'Работодатель не указан'}</p><p>{v.key_skills}</p><details><summary>Описание вакансии</summary><p className="preformatted">{v.description ?? 'Описание отсутствует.'}</p></details></article>)}</div> : <section className="empty"><h2>В источнике нет вакансий</h2><p>Обновите список после подготовки данных.</p></section>)}</>}

@@ -1,19 +1,21 @@
 """Локальный HTTP-транспорт: только сценарии приложения и безопасные ошибки."""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
+import asyncio
 import base64
 import binascii
 import json
 import logging
 import os
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, FileResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field
-from foundary.common import ApplicationError, canonical, new_id
+from foundary.common import ApplicationError, Audit, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
 from foundary.resumes.application.read import ReadVersionInput
 from foundary.settings.application.revisions import SaveSettingsInput, ReadSettingsInput
@@ -21,6 +23,10 @@ from foundary.settings.application.workspaces import (
     CheckSettingsInput, EditSettingsInput, ResolveInput, ReuseRuleInput, SettingsQuery,
 )
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
+from foundary.runs.application.execution import (
+    DecideOperationInput, Decision, OperationActionInput, PrepareOperationInput, ReadOperationsInput, StageDefinition,
+)
+from foundary.runs.domain.execution import POLL
 from foundary.files.application.artifacts import SaveFileInput, ReadFileInput
 from foundary.demand.application.vacancies import VacancyInput
 
@@ -99,6 +105,34 @@ class ArtifactBody(AuditBody):
     body: dict
 
 
+class OperationStageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=180)
+    input: dict
+    review: Literal["none", "advance", "report", "resume"] = "none"
+    approval_required: bool = False
+
+
+class OperationBody(AuditBody):
+    operation_id: UUID
+    snapshot_id: UUID
+    snapshot_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    operation_type: str = Field(min_length=1, max_length=100)
+    request_id: UUID
+    stages: list[OperationStageBody] = Field(min_length=1, max_length=50)
+
+
+class DecisionBody(AuditBody):
+    decision_id: UUID
+    stage_id: UUID
+    expected_revision: int = Field(ge=0)
+    snapshot_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    target_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    action: Literal["approve", "accept", "reject"]
+    selection: dict = Field(default_factory=dict)
+
+
 class FileBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     original_name: str
@@ -109,12 +143,31 @@ class FileBody(BaseModel):
     snapshot_id: UUID | None = None
 
 
-def create_app(services, *, readiness, storage_status, static_dir=None):
+def create_app(services, *, readiness, storage_status, static_dir=None, execution_maintenance=False):
+    async def maintain_execution():
+        while True:
+            try:
+                await asyncio.to_thread(services.stage_queue.recover_expired)
+                await asyncio.to_thread(services.deliver_acceptance_events.execute)
+            except ApplicationError as error:
+                if error.code != "STORAGE_NOT_ACTIVATED":
+                    logging.getLogger("foundary").error("execution_maintenance_failed code=%s", error.code)
+            except Exception as error:
+                logging.getLogger("foundary").error("execution_maintenance_failed type=%s", type(error).__name__)
+            await asyncio.sleep(POLL)
+
     @asynccontextmanager
     async def lifespan(app):
         # Ошибка миграции не маскируется запуском поверх неполной схемы.
         readiness()
-        yield
+        maintenance = asyncio.create_task(maintain_execution()) if execution_maintenance else None
+        try:
+            yield
+        finally:
+            if maintenance:
+                maintenance.cancel()
+                with suppress(asyncio.CancelledError):
+                    await maintenance
 
     app = FastAPI(title="foundary", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
 
@@ -226,6 +279,42 @@ def create_app(services, *, readiness, storage_status, static_dir=None):
     def context(snapshot_id: UUID):
         return json.loads(services.read_context.execute(ReadContextInput(str(snapshot_id))).context_json)
 
+    def read_operation(operation_id):
+        return json.loads(services.read_operations.execute(ReadOperationsInput(str(operation_id))))
+
+    @app.get("/api/operations")
+    def operation_list(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return json.loads(services.read_operations.execute(ReadOperationsInput(limit=limit, offset=offset)))
+
+    @app.post("/api/operations", status_code=201)
+    def prepare_operation(body: OperationBody):
+        stages = tuple(StageDefinition(stage.kind, stage.title, canonical(stage.input), stage.review,
+                                       stage.approval_required) for stage in body.stages)
+        value = PrepareOperationInput(str(body.operation_id), str(body.snapshot_id), body.snapshot_hash,
+                                      body.operation_type, str(body.request_id), body.actor, body.reason, stages)
+        return read_operation(services.prepare_operation.execute(value))
+
+    @app.get("/api/operations/{operation_id}")
+    def operation_detail(operation_id: UUID):
+        return read_operation(operation_id)
+
+    @app.post("/api/operations/{operation_id}/retry")
+    def retry_operation(operation_id: UUID, body: AuditBody):
+        services.retry_operation.execute(OperationActionInput(str(operation_id), body.actor, body.reason))
+        return read_operation(operation_id)
+
+    @app.post("/api/operations/{operation_id}/cancel")
+    def cancel_operation(operation_id: UUID, body: AuditBody):
+        services.cancel_operation.execute(OperationActionInput(str(operation_id), body.actor, body.reason))
+        return read_operation(operation_id)
+
+    @app.post("/api/operations/{operation_id}/decisions")
+    def decide_operation(operation_id: UUID, body: DecisionBody):
+        decision = Decision(str(body.decision_id), str(body.stage_id), body.expected_revision, body.snapshot_hash,
+                            body.target_hash, body.action, Audit(body.actor, body.reason), canonical(body.selection))
+        services.decide_operation.execute(DecideOperationInput(str(operation_id), decision))
+        return read_operation(operation_id)
+
     @app.post("/api/files", status_code=201)
     def save_file(body: FileBody):
         try:
@@ -272,4 +361,4 @@ def application():
             unavailable = conn.execute("SELECT count(*) AS n FROM legacy_unavailable_references").fetchone()["n"]
         return {"backend": runtime["backend"], "switched_at": runtime["switched_at"], "versions": count, "demand_source": "clickhouse", "unavailable_references": unavailable}
 
-    return create_app(build_services(db, os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")), readiness=lambda: db.ready(os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")), storage_status=storage_status, static_dir=os.environ.get("FOUNDARY_STATIC_DIR"))
+    return create_app(build_services(db, os.environ.get("FOUNDARY_FILES_DIR", ".local/admin-files")), readiness=lambda: db.ready(os.environ.get("FOUNDARY_MIGRATIONS_DIR", "migrations/admin")), storage_status=storage_status, static_dir=os.environ.get("FOUNDARY_STATIC_DIR"), execution_maintenance=True)

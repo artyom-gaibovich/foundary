@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from foundary.common import ApplicationError
 from foundary.resumes.application.accept import AcceptVersionUseCase
+from foundary.resumes.application.accept_result import AcceptResumeResultUseCase
 from foundary.resumes.application.read import ReadVersionsUseCase
 from foundary.resumes.infrastructure.postgres import PostgresVersionReader, PostgresVersionWriter
 from foundary.resumes.domain.validation import validate_definition
@@ -14,6 +15,14 @@ from foundary.settings.infrastructure.workspaces import PostgresImportedSettings
 from foundary.settings.infrastructure.postgres import PostgresSettingsWriter, PostgresSettingsReader
 from foundary.runs.application.context import SaveSnapshotUseCase, SaveArtifactUseCase, ReadContextUseCase, ReadUnavailableUseCase
 from foundary.runs.infrastructure.postgres import PostgresSnapshotWriter, PostgresArtifactWriter, PostgresRunReader
+from foundary.runs.application.acceptance import DeliverAcceptanceEventsUseCase
+from foundary.runs.application.execution import (
+    CancelOperationUseCase, DecideOperationUseCase, PrepareOperationUseCase, ReadOperationsUseCase,
+    RetryOperationUseCase, StageQueue,
+)
+from foundary.runs.infrastructure.acceptance import PostgresAcceptanceOutbox
+from foundary.runs.infrastructure.execution import PostgresOperationCommands, PostgresStageQueue
+from foundary.runs.infrastructure.execution_read import PostgresOperationReader
 from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
 from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
 from foundary.demand.application.vacancies import ReadVacanciesUseCase
@@ -49,6 +58,13 @@ class Services:
     read_file: ReadFileUseCase
     read_vacancies: ReadVacanciesUseCase
     read_unavailable: ReadUnavailableUseCase
+    prepare_operation: PrepareOperationUseCase
+    read_operations: ReadOperationsUseCase
+    cancel_operation: CancelOperationUseCase
+    retry_operation: RetryOperationUseCase
+    decide_operation: DecideOperationUseCase
+    stage_queue: StageQueue
+    deliver_acceptance_events: DeliverAcceptanceEventsUseCase
 
 
 def build_services(db, files_root):
@@ -57,8 +73,10 @@ def build_services(db, files_root):
     workspaces = PostgresWorkspaceReader(db)
     edit_settings = EditSettingsUseCase(workspaces, PostgresWorkspaceWriter(db))
     run_reader = PostgresRunReader(db)
+    commands = PostgresOperationCommands(db)
+    version_writer = PostgresVersionWriter(db)
     return Services(
-        accept_version=AcceptVersionUseCase(settings, PostgresVersionWriter(db), reader),
+        accept_version=AcceptVersionUseCase(settings, version_writer, reader),
         read_versions=ReadVersionsUseCase(reader),
         save_settings=SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings),
         read_settings=ReadSettingsUseCase(settings),
@@ -75,4 +93,13 @@ def build_services(db, files_root):
         read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
         read_vacancies=ReadVacanciesUseCase(ClickHouseVacancyReader()),
         read_unavailable=ReadUnavailableUseCase(run_reader),
+        prepare_operation=PrepareOperationUseCase(commands),
+        read_operations=ReadOperationsUseCase(PostgresOperationReader(db)),
+        cancel_operation=CancelOperationUseCase(commands),
+        retry_operation=RetryOperationUseCase(commands),
+        decide_operation=DecideOperationUseCase(commands),
+        stage_queue=PostgresStageQueue(db),
+        deliver_acceptance_events=DeliverAcceptanceEventsUseCase(
+            PostgresAcceptanceOutbox(db), AcceptResumeResultUseCase(settings, version_writer, reader),
+        ),
     )

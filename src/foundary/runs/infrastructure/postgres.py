@@ -30,7 +30,21 @@ class PostgresRunReader:
     def context(self, snapshot_id):
         with self.db.connection() as conn:
             snapshot = conn.execute("SELECT * FROM run_snapshots WHERE snapshot_id=%s", (snapshot_id,)).fetchone()
-            artifacts = conn.execute("SELECT * FROM run_artifacts WHERE snapshot_id=%s ORDER BY created_at,artifact_id", (snapshot_id,)).fetchall()
+            artifacts = conn.execute("""
+                SELECT artifact_id,snapshot_id,kind,body,checksum,actor,reason,created_at
+                FROM run_artifacts WHERE snapshot_id=%(snapshot)s
+                UNION ALL
+                SELECT r.result_id,o.snapshot_id,'result',r.body,r.checksum,a.worker_id,'Ответ этапа',r.created_at
+                FROM run_results r JOIN run_attempts a ON r.result_id=a.attempt_id
+                JOIN run_stages s USING (stage_id) JOIN run_operations o USING (operation_id)
+                WHERE o.snapshot_id=%(snapshot)s
+                UNION ALL
+                SELECT d.decision_id,o.snapshot_id,'decision',d.body,d.request_hash,
+                       d.body->>'actor',d.body->>'reason',d.created_at
+                FROM run_decisions d JOIN run_operations o USING (operation_id)
+                WHERE o.snapshot_id=%(snapshot)s
+                ORDER BY created_at,artifact_id
+                """, {"snapshot": snapshot_id}).fetchall()
         if not snapshot:
             raise ApplicationError("SNAPSHOT_NOT_FOUND", "Контекст запуска не найден.", 404)
         return {"snapshot": snapshot, "artifacts": artifacts}
