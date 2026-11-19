@@ -1,0 +1,26 @@
+{
+  "previousCheckpoint": "02-environment-checkpoint.json",
+  "branch": "main",
+  "status": "running",
+  "completedChanges": 1,
+  "currentChange": "add-admin-storage-and-runtime",
+  "currentTask": "FNDR-009",
+  "tasksAtResume": {"complete": 0, "total": 13},
+  "environment": {
+    "dockerServerVersion": "27.3.1",
+    "dockerStatus": "Пользователь сообщил о восстановлении. Оркестратор подтвердил ответ Engine и возможность получить список контейнеров.",
+    "source": "Существующий контейнер foundary-clickhouse и его том. При возобновлении контейнер был остановлен.",
+    "legacyInit": "foundary-clickhouse-init оставался остановленным. Safe startup исключает профиль legacy-bootstrap."
+  },
+  "implementation": {
+    "executor": "/root/change_02",
+    "previousInterruption": "Лимит использования исполнителя. Незавершённая реализация сохранена в промежуточных коммитах.",
+    "frontendDependenciesCommit": "9ce5896",
+    "pendingVerification": [
+      "Запуск через Compose после миграций и сохранность после повторного запуска",
+      "Запись и чтение документов, истории и файлов на PostgreSQL",
+      "Резервная копия и восстановление в изолированное хранилище",
+      "Перенос из ClickHouse, повтор, сверка содержимого и связей, проверка условий переключения"
+    ]
+  }
+}
