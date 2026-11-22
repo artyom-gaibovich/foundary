@@ -44,6 +44,7 @@ class CredentialVault(Protocol):
 
 class ProviderProbe(Protocol):
     def probe(self, connection: dict) -> None: ...
+    def credential_for(self, connection: dict) -> str | None: ...
 
 
 class RunnerReader(Protocol):
@@ -94,7 +95,7 @@ class ConnectionAvailability:
             if not state["ready"]:
                 raise ApplicationError(state["code"], state["message"], 503)
             return
-        self.vault.ensure_available()
+        self.probe.credential_for(config)
         current = self.reader.get(config["connection_id"])
         if current["endpoint"] != config["endpoint"]:
             raise ApplicationError("CREDENTIAL_ENDPOINT_CHANGED", CONNECTION_MESSAGES["CREDENTIAL_ENDPOINT_CHANGED"], 409)

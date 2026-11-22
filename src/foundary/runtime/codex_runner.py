@@ -21,12 +21,18 @@ from foundary.runs.application.executor import StageExecutionError
 from foundary.runs.application.model_context import SYSTEM_PROMPT, model_prompt, model_result
 from foundary.runs.domain.connection import RUNNER_PULSE_SECONDS, require_model
 from foundary.runs.domain.execution import AttemptAuthority, MAX_RESULT_BYTES, POLL, StageLease
-from foundary.runs.domain.model_result import SUPPORTED_KINDS, payload_schema
+from foundary.runs.domain.model_result import SUPPORTED_KINDS
 from foundary.runs.infrastructure.model_provider import NoRedirect
 from foundary.runs.infrastructure.worker import StageWorker
 from foundary.runtime.runner_api import read_runner_token
 
 CHILD_ENVIRONMENT = {"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "CODEX_HOME"}
+CODEX_SCHEMA = {
+    "type": "object",
+    "properties": {"payload_json": {"type": "string"}},
+    "required": ["payload_json"],
+    "additionalProperties": False,
+}
 DISABLED_FEATURES = (
     "shell_tool", "unified_exec", "apps", "plugins", "hooks", "browser_use", "computer_use",
     "image_generation", "code_mode", "code_mode_host", "view_image",
@@ -45,14 +51,27 @@ class CodexExecutor:
         binary = shutil.which(self.binary)
         if not binary:
             return "cli_missing"
+        binary = str(Path(binary).resolve())
         try:
             with TemporaryDirectory(prefix="foundary-codex-check-") as root:
-                result = subprocess.run([str(Path(binary).resolve()), "login", "status"], cwd=root,
-                                        env=child_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, timeout=8)
+                options = {"cwd": root, "env": child_environment(), "stdin": subprocess.DEVNULL,
+                           "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 8}
+                login = subprocess.run([binary, "login", "status"], **options)
+                if login.returncode:
+                    return "unauthorized"
+                command = [binary, *self._permissions(binary, root), "sandbox", "--"]
+                test = shutil.which("true")
+                cat = shutil.which("cat")
+                if not test or not cat or subprocess.run([*command, test], **options).returncode:
+                    return "isolation_unavailable"
+                with TemporaryDirectory(prefix="foundary-codex-marker-") as outside:
+                    marker = Path(outside) / "test.txt"
+                    marker.write_text("Проверка ограничения на чтение", encoding="utf-8")
+                    if subprocess.run([*command, cat, str(marker)], **options).returncode != 1:
+                        return "isolation_unavailable"
         except (OSError, subprocess.TimeoutExpired):
             return "isolation_unavailable"
-        return "ready" if result.returncode == 0 else "unauthorized"
+        return "ready"
 
     def execute(self, value, stop: Event):
         binary = shutil.which(self.binary)
@@ -64,9 +83,11 @@ class CodexExecutor:
             path = Path(root)
             schema = path / "schema.json"
             output = path / "response.json"
-            schema.write_text(canonical(payload_schema(value.kind)), encoding="utf-8")
+            schema.write_text(canonical(CODEX_SCHEMA), encoding="utf-8")
             request = path / "context.txt"
-            request.write_text(SYSTEM_PROMPT + "\n\n" + model_prompt(value), encoding="utf-8")
+            instructions = (SYSTEM_PROMPT + " Помести сериализованный JSON полезной нагрузки в поле payload_json "
+                            "выходной схемы Codex.")
+            request.write_text(instructions + "\n\n" + model_prompt(value), encoding="utf-8")
             with request.open("rb") as material:
                 self._invoke(binary, config["model"], path, schema, output, material, stop, value.deadline_seconds)
             try:
@@ -74,12 +95,16 @@ class CodexExecutor:
                     raw = stream.read(MAX_RESULT_BYTES + 1)
                 if len(raw) > MAX_RESULT_BYTES:
                     raise StageExecutionError("EXECUTOR_RESPONSE_INVALID")
-                return model_result(value, raw.decode("utf-8"))
-            except (OSError, ValueError, ApplicationError):
+                document = json.loads(raw)
+                if not isinstance(document, dict) or set(document) != {"payload_json"}:
+                    raise StageExecutionError("EXECUTOR_RESPONSE_INVALID")
+                return model_result(value, document["payload_json"])
+            except (OSError, ValueError, RecursionError, ApplicationError):
                 raise StageExecutionError("EXECUTOR_RESPONSE_INVALID") from None
 
-    def _invoke(self, binary, model, root, schema, output, material, stop, timeout):
-        filesystem = {":root": "deny", ":minimal": "read", str(root): "read", binary: "read"}
+    @staticmethod
+    def _permissions(binary, root):
+        filesystem = {":root": "deny", ":minimal": "read", str(Path(root).resolve()): "read", binary: "read"}
         for parent in Path(binary).parents:
             if parent.name == "standalone" and parent.parent.name == "packages":
                 filesystem[str(parent)] = "read"
@@ -88,9 +113,11 @@ class CodexExecutor:
         filesystem[":tmpdir"] = "deny"
         fs = ", ".join(json.dumps(key) + " = " + json.dumps(value) for key, value in filesystem.items())
         profile = '{extends = ":read-only", filesystem = {' + fs + '}, network = {enabled = false}}'
+        return ["-c", "permissions.foundary-stage=" + profile, "-c", 'default_permissions="foundary-stage"']
+
+    def _invoke(self, binary, model, root, schema, output, material, stop, timeout):
         flags = [arg for feature in DISABLED_FEATURES for arg in ("-c", f"features.{feature}=false")]
-        command = [binary, "-a", "never", "-c", "permissions.foundary-stage=" + profile,
-                   "-c", 'default_permissions="foundary-stage"', "-c", 'web_search="disabled"',
+        command = [binary, "-a", "never", *self._permissions(binary, root), "-c", 'web_search="disabled"',
                    "-c", "agents.enabled=false", "-c", "mcp_servers={}", *flags,
                    "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
                    "--model", require_model(model), "--output-schema", str(schema), "--output-last-message", str(output), "-"]

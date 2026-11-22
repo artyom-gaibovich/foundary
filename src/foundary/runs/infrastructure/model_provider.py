@@ -40,17 +40,20 @@ class OpenAIChatProvider:
         except ApplicationError as error:
             raise StageExecutionError(error.code) from None
 
-    def _request(self, connection, instructions, prompt, deadline):
-        endpoint = provider_endpoint(connection["endpoint"])
+    def credential_for(self, connection):
         self.vault.ensure_available()
-        sealed = self.connections.credential(connection["connection_id"], endpoint)
+        sealed = self.connections.credential(connection["connection_id"], connection["endpoint"])
         if sealed is None and connection.get("credential_required"):
             raise ApplicationError("CREDENTIAL_REQUIRED", "Введите сохранённый ключ подключения для повтора.", 409)
-        key = self.vault.open(connection["connection_id"], sealed) if sealed else None
+        return self.vault.open(connection["connection_id"], sealed) if sealed else None
+
+    def _request(self, connection, instructions, prompt, deadline):
+        endpoint = provider_endpoint(connection["endpoint"])
+        key = self.credential_for(connection)
         if key and key in prompt:
             raise invalid_result()
         payload = {"model": connection["model"], "messages": [{"role": "system", "content": instructions},
-                   {"role": "user", "content": prompt}], "stream": False}
+                   {"role": "user", "content": prompt}], "stream": False, **connection.get("parameters", {})}
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if key:
             headers["Authorization"] = f"Bearer {key}"

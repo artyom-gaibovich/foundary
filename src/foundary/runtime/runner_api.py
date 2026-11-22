@@ -5,6 +5,7 @@ from hmac import compare_digest
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Literal
 from uuid import UUID
 
@@ -25,7 +26,8 @@ def read_runner_token(path):
     try:
         fd = os.open(Path(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
-            if os.fstat(stream.fileno()).st_mode & 0o077:
+            mode = os.fstat(stream.fileno()).st_mode
+            if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
                 raise OSError
             secret = stream.read(130).strip()
     except OSError:

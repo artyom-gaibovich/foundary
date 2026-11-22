@@ -13,6 +13,7 @@ MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}")
 RUNNER_STATES = {"ready", "cli_missing", "unauthorized", "isolation_unavailable"}
 RUNNER_TTL_SECONDS = 50
 RUNNER_PULSE_SECONDS = 15
+LOCAL_PROVIDER_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
 
 def require_model(model):
@@ -35,7 +36,7 @@ def provider_endpoint(value):
         raise ApplicationError(
             "PROVIDER_ADDRESS_INVALID", "Укажите полный адрес /chat/completions без ключа и параметров запроса."
         ) from None
-    if address.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
+    if address.scheme == "http" and host not in LOCAL_PROVIDER_HOSTS:
         raise ApplicationError("PROVIDER_ADDRESS_INVALID", "Для внешнего адреса API требуется HTTPS.")
     return value
 

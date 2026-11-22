@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 from foundary.common import ApplicationError, Audit, canonical, checksum, require_uuid
+from foundary.runs.domain.connection import LOCAL_PROVIDER_HOSTS
 
 FORBIDDEN = {"api_key", "apikey", "password", "authorization", "cookie", "cookies", "lease_token", "access_token", "refresh_token", "ciphertext", "master_key", "session_path", "credential"}
 EXECUTOR_FIELDS = {"kind", "adapter_type", "connection_id", "revision_id", "model", "endpoint", "parameters", "prompt_version", "methodology_version", "algorithm_version", "response_schema_version", "credential_required"}
@@ -72,7 +73,8 @@ def create_snapshot(snapshot_id, operation_id, body, actor, reason, *, managed_e
             raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Укажите корректный адрес исполнителя.") from None
         if url.scheme not in {"http", "https"} or not hostname or url.username or url.password or url.query or url.fragment:
             raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Адрес не должен содержать секреты и параметры запроса.")
-        if url.scheme == "http" and hostname not in {"127.0.0.1", "localhost", "::1"}:
+        local_hosts = LOCAL_PROVIDER_HOSTS if managed_executor else {"127.0.0.1", "localhost", "::1"}
+        if url.scheme == "http" and hostname not in local_hosts:
             raise ApplicationError("EXECUTOR_CONFIG_INVALID", "Внешний адрес исполнителя требует HTTPS.")
     for key, value in executor["parameters"].items():
         if type(value) not in {int, float} or not float("-inf") < value < float("inf"):
