@@ -44,7 +44,7 @@ def validate_definition(definition):
         require(field_key in {f["key"] for f in types[type_key]["fields"]}, "Роль ссылается на неизвестное поле.", f"bindings.{role}")
 
 
-def validate_document(definition, document):
+def validate_document(definition, document, *, allow_missing=False):
     validate_definition(definition)
     shape(document, "document")
     require(len(canonical(document).encode()) <= 2 * 1024 * 1024, "document_size")
@@ -72,7 +72,7 @@ def validate_document(definition, document):
     for key, ids in document["sections"].items():
         section = sections[key]
         links(ids, section["entity_type"], f"sections.{key}")
-        require(not section["required"] or len(ids) >= 1, "Добавьте запись в обязательный раздел.", f"sections.{key}")
+        require(allow_missing or not section["required"] or len(ids) >= 1, "Добавьте запись в обязательный раздел.", f"sections.{key}")
         require(section["repeatable"] or len(ids) <= 1, "Раздел допускает только одну запись.", f"sections.{key}")
         for eid in ids:
             owners[eid] += 1
@@ -86,17 +86,17 @@ def validate_document(definition, document):
         for key, field in fields.items():
             path = f"{entity_path}.values.{key}"
             if key not in entity["values"]:
-                require(not field["required"], "Заполните обязательное поле.", path)
+                require(allow_missing or not field["required"], "Заполните обязательное поле.", path)
                 continue
             value, kind = entity["values"][key], field["type"]
             count += len(value) if isinstance(value, list) else 1
             require(value is not None, "Не указывайте null.", path)
-            require(not field["required"] or (value != "" and value != []), "Заполните обязательное поле.", path)
+            require(allow_missing or not field["required"] or (value != "" and value != []), "Заполните обязательное поле.", path)
             if kind in ("children", "reference"):
                 links(value, field["target_type"], path, entity["id"] if kind == "children" else None)
             elif kind == "text_list":
                 require(isinstance(value, list), "Ожидается список строк.", path)
-                require(all(isinstance(v, str) and len(v) <= field.get("max_length", 20000) for v in value), "Проверьте тип и длину строк списка.", path)
+                require(all(isinstance(v, str) and "\x00" not in v and len(v) <= field.get("max_length", 20000) for v in value), "Проверьте тип и длину строк списка.", path)
             elif kind == "integer":
                 require(type(value) is int, "Укажите целое число.", path)
             elif kind == "number":
@@ -104,7 +104,7 @@ def validate_document(definition, document):
             elif kind == "boolean":
                 require(type(value) is bool, "Выберите да или нет.", path)
             else:
-                require(isinstance(value, str), "Укажите текст.", path)
+                require(isinstance(value, str) and "\x00" not in value, "Укажите текст без управляющего нулевого символа.", path)
                 require(len(value) <= field.get("max_length", 20000), "Текст превышает допустимую длину.", path)
                 try:
                     if kind == "date":
@@ -116,7 +116,8 @@ def validate_document(definition, document):
                 if kind == "enum":
                     require(value in field["enum_values"], "Выберите значение из списка.", path)
             if isinstance(value, list):
-                require(field.get("min_items", 0) <= len(value) <= field.get("max_items", 500), "Количество значений за пределами настройки.", path)
+                minimum = 0 if allow_missing else field.get("min_items", 0)
+                require(minimum <= len(value) <= field.get("max_items", 500), "Количество значений за пределами настройки.", path)
     require(count <= 50000, "total_values")
     require(all(v == 1 for v in owners.values()), "single_owner")
     visited = set()

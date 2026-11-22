@@ -4,6 +4,7 @@ import json
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from foundary.common import ApplicationError
+from foundary.resumes.infrastructure.admission import refuse_direct_source_acceptance
 
 
 class PostgresVersionWriter:
@@ -13,7 +14,8 @@ class PostgresVersionWriter:
     def append(self, version):
         try:
             with self.db.connection(write=True) as conn:
-                self._insert(conn, version)
+                refuse_direct_source_acceptance(conn, version)
+                self.insert(conn, version)
         except UniqueViolation:
             raise ApplicationError("VERSION_IMMUTABLE", "Версия уже принята. Создайте новую редакцию.", 409) from None
 
@@ -30,7 +32,7 @@ class PostgresVersionWriter:
                     if receipt["request_hash"] != request_hash:
                         raise ApplicationError("REQUEST_MISMATCH", "Решение уже сохранило версию с другим содержимым.", 409)
                     return str(receipt["version_id"])
-                self._insert(conn, version)
+                self.insert(conn, version)
                 conn.execute("""
                     INSERT INTO resume_acceptance_receipts(operation_id,decision_id,request_hash,version_id)
                     VALUES (%s,%s,%s,%s)
@@ -40,7 +42,7 @@ class PostgresVersionWriter:
             raise ApplicationError("VERSION_IMMUTABLE", "Идентификатор версии уже занят.", 409) from None
 
     @staticmethod
-    def _insert(conn, version):
+    def insert(conn, version):
         conn.execute("""
             INSERT INTO resume_versions(version_id,resume_id,candidate_id,structure_revision_id,parent_version_id,
                                         body,checksum,actor,reason)

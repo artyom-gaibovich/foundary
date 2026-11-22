@@ -15,11 +15,14 @@ from foundary.runs.infrastructure.model_provider import OpenAIChatProvider
 from foundary.runs.infrastructure.vault import LocalCredentialVault
 from foundary.runs.infrastructure.worker import StageWorker
 from foundary.runtime.design_services import design_services
+from foundary.runtime.resume_services import ResumeServices, resume_services
 from foundary.common import ApplicationError
 from foundary.resumes.application.accept import AcceptVersionUseCase
 from foundary.resumes.application.accept_result import AcceptResumeResultUseCase
 from foundary.resumes.application.read import ReadVersionsUseCase
 from foundary.resumes.infrastructure.postgres import PostgresVersionReader, PostgresVersionWriter
+from foundary.resumes.infrastructure.intake import store_resume_result
+from foundary.resumes.infrastructure.admission import require_reviewed_source
 from foundary.resumes.domain.validation import validate_definition
 from foundary.runs.domain.snapshot import safe_context
 from foundary.settings.application.revisions import SaveSettingsUseCase, ReadSettingsUseCase
@@ -62,6 +65,7 @@ def validate_settings(kind, revision_id, definition_id, body):
 
 @dataclass(frozen=True)
 class Services:
+    resume_import: ResumeServices
     accept_version: AcceptVersionUseCase
     read_versions: ReadVersionsUseCase
     save_settings: SaveSettingsUseCase
@@ -108,7 +112,8 @@ def build_provider(db, master_key_path=None):
 
 def build_provider_worker(db, worker_id):
     _, _, provider = build_provider(db)
-    queue = PostgresStageQueue(db, adapter_type=PROVIDER, store_design_result=store_design_result)
+    queue = PostgresStageQueue(db, adapter_type=PROVIDER, store_design_result=store_design_result,
+                               store_resume_result=store_resume_result)
     return StageWorker(queue, worker_id, dict.fromkeys(SUPPORTED_KINDS, provider))
 
 
@@ -124,9 +129,10 @@ def build_services(db, files_root, *, master_key_path=None):
     run_reader = PostgresRunReader(db)
     freeze = FreezeConnectionUseCase(connections)
     run_design, check_design, approve_design, accept_design = design_services(db, freeze, availability, reader)
-    commands = PostgresOperationCommands(db, accept_design=accept_design)
+    commands = PostgresOperationCommands(db, accept_design=accept_design, source_admission=require_reviewed_source)
     version_writer = PostgresVersionWriter(db)
     return Services(
+        resume_import=resume_services(db, files_root, freeze, availability),
         accept_version=AcceptVersionUseCase(settings, version_writer, reader),
         read_versions=ReadVersionsUseCase(reader),
         save_settings=SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings),
@@ -150,12 +156,14 @@ def build_services(db, files_root, *, master_key_path=None):
         read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
         read_vacancies=ReadVacanciesUseCase(ClickHouseVacancyReader()),
         read_unavailable=ReadUnavailableUseCase(run_reader),
-        prepare_operation=PrepareOperationUseCase(commands, PostgresOperationPreparationReader(db), availability),
+        prepare_operation=PrepareOperationUseCase(
+            commands, PostgresOperationPreparationReader(db, require_reviewed_source), availability,
+        ),
         read_operations=ReadOperationsUseCase(PostgresOperationReader(db)),
         cancel_operation=CancelOperationUseCase(commands),
         retry_operation=RetryOperationUseCase(commands),
         decide_operation=DecideOperationUseCase(commands),
-        stage_queue=PostgresStageQueue(db, store_design_result=store_design_result),
+        stage_queue=PostgresStageQueue(db, store_design_result=store_design_result, store_resume_result=store_resume_result),
         deliver_acceptance_events=DeliverAcceptanceEventsUseCase(
             PostgresAcceptanceOutbox(db), AcceptResumeResultUseCase(settings, version_writer, reader),
         ),
@@ -164,5 +172,6 @@ def build_services(db, files_root, *, master_key_path=None):
         check_connection=CheckConnectionUseCase(connections, connection_writer, availability),
         runner_presence=runner_presence,
         runner_writer=PostgresRunnerWriter(db),
-        runner_queue=PostgresStageQueue(db, adapter_type=CODEX, store_design_result=store_design_result),
+        runner_queue=PostgresStageQueue(db, adapter_type=CODEX, store_design_result=store_design_result,
+                                        store_resume_result=store_resume_result),
     )

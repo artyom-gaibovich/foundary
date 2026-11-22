@@ -3,10 +3,9 @@ import { SettingsPage, type NavigationGuard } from './settings/SettingsPage';
 import { OperationsPage } from './operations/OperationsPage';
 import { ConnectionsPage } from './connections/ConnectionsPage';
 import { ProfessionDesignPage } from './design/ProfessionDesignPage';
+import { ResumeWorkspace } from './resumes/ResumeWorkspace';
+import { type Version } from './resumes/model';
 
-type Entity = { id: string; type: string; values: Record<string, unknown>; source_refs: string[] };
-type Document = { version_id: string; sections: Record<string, string[]>; entities: Entity[]; structure_revision_id: string };
-type Version = { version_id: string; body: Document; actor: string; reason: string; accepted_at: string };
 type Definition = { sections: { key: string; label: string }[]; types: Record<string, { fields: { key: string; label: string; type: string }[] }> };
 type Vacancy = { vacancy_id: string; title: string | null; employer: string | null; description: string | null; key_skills: string | null };
 type Storage = { backend: 'pending' | 'postgres'; versions: number; demand_source: string; unavailable_references: number };
@@ -103,13 +102,11 @@ export function App() {
     return () => window.removeEventListener('popstate', pop);
   }, [route]);
   const [revision, setRevision] = useState(0);
-  const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('version') ?? undefined);
   const [menu, setMenu] = useState(false);
   const status = useData<Storage>('/api/storage', revision);
   const resumes = useData<{ versions: Version[] }>('/api/versions', revision);
   const vacancies = useData<{ vacancies: Vacancy[] }>(route === 'demand' ? '/api/vacancies' : '/api/versions', revision);
   const versions = resumes.value?.versions ?? [];
-  const current = versions.find(version => version.version_id === selected) ?? versions[0];
   const retry = () => setRevision(value => value + 1);
   const editing = route === 'professions' || route === 'rules';
   return <><a className="skip-link" href="#main">К содержимому</a><div className={`shell ${menu ? 'menu-open' : ''}`}>
@@ -122,9 +119,15 @@ export function App() {
             label: String(version.body.entities.find(entity => ['resume', 'person'].includes(entity.type))?.values.full_name
               ?? version.body.entities.find(entity => entity.type === 'person')?.values.name ?? version.reason),
           }))} /> : editing ? <SettingsPage key={route} professions={route === 'professions'} guard={guard}
-        initialDefinitionId={new URLSearchParams(location.search).get('direction') ?? undefined} /> : <><div className="heading"><div><h1>{route === 'resume' ? 'Сохранённые резюме' : 'Готовые вакансии'}</h1><p>{route === 'resume' ? 'Принятые версии, содержание и происхождение.' : 'Спрос из существующего источника вакансий.'}</p></div><button onClick={retry}>Обновить</button></div>
+        initialDefinitionId={new URLSearchParams(location.search).get('direction') ?? undefined} /> : route === 'resume' ? <>
+      <StateMessage state={status} retry={retry} />
+      {Boolean(status.value?.unavailable_references) && <div className="notice" role="status">В исходной истории {status.value?.unavailable_references} ссылок на отсутствующие версии. <a href="/api/history/unavailable" target="_blank" rel="noreferrer">Просмотреть недоступные ссылки</a></div>}
+      <ResumeWorkspace versions={versions} versionsLoading={resumes.loading} versionsError={resumes.error}
+        revision={revision} refresh={retry} activated={status.value?.backend === 'postgres'} guard={guard}
+        renderVersion={version => <ResumeDocument key={version.version_id} version={version} />} />
+      </> : <><div className="heading"><div><h1>Готовые вакансии</h1><p>Спрос из существующего источника вакансий.</p></div><button onClick={retry}>Обновить</button></div>
       <StateMessage state={status} retry={retry} />{status.value?.backend === 'pending' && <div className="notice" role="status">Перенос ещё не проверен. Сохранение новых данных станет доступно после сверки источника.</div>}
       {Boolean(status.value?.unavailable_references) && <div className="notice" role="status">В исходной истории {status.value?.unavailable_references} ссылок на отсутствующие версии. Все исходные метки сохранены. <a href="/api/history/unavailable" target="_blank" rel="noreferrer">Просмотреть недоступные ссылки</a></div>}
-      {route === 'resume' ? <><StateMessage state={resumes} retry={retry} />{!resumes.loading && !resumes.error && (versions.length ? <div className="resume-layout"><nav aria-label="Принятые версии" className="versions">{versions.map(version => <button aria-current={current?.version_id === version.version_id ? 'true' : undefined} key={version.version_id} onClick={() => setSelected(version.version_id)}><strong>{String(version.body.entities.find(e => e.type === 'resume' || e.type === 'person')?.values.full_name ?? version.body.entities.find(e => e.type === 'person')?.values.name ?? 'Резюме')}</strong><time dateTime={version.accepted_at}>{new Date(version.accepted_at).toLocaleDateString('ru-RU')}</time><span>{version.reason}</span></button>)}</nav>{current && <ResumeDocument key={current.version_id} version={current} />}</div> : <section className="empty"><h2>Пока нет принятых резюме</h2><p>Здесь появятся версии после переноса исходных данных или принятия резюме.</p><button onClick={retry}>Проверить наличие данных</button></section>)}</> : <><StateMessage state={vacancies} retry={retry} />{!vacancies.loading && !vacancies.error && (vacancies.value?.vacancies?.length ? <div className="vacancies">{vacancies.value.vacancies.map(v => <article key={v.vacancy_id}><h2>{v.title ?? 'Без названия'}</h2><p className="muted">{v.employer ?? 'Работодатель не указан'}</p><p>{v.key_skills}</p><details><summary>Описание вакансии</summary><p className="preformatted">{v.description ?? 'Описание отсутствует.'}</p></details></article>)}</div> : <section className="empty"><h2>В источнике нет вакансий</h2><p>Обновите список после подготовки данных.</p></section>)}</>}
+      <StateMessage state={vacancies} retry={retry} />{!vacancies.loading && !vacancies.error && (vacancies.value?.vacancies?.length ? <div className="vacancies">{vacancies.value.vacancies.map(v => <article key={v.vacancy_id}><h2>{v.title ?? 'Без названия'}</h2><p className="muted">{v.employer ?? 'Работодатель не указан'}</p><p>{v.key_skills}</p><details><summary>Описание вакансии</summary><p className="preformatted">{v.description ?? 'Описание отсутствует.'}</p></details></article>)}</div> : <section className="empty"><h2>В источнике нет вакансий</h2><p>Обновите список после подготовки данных.</p></section>)}
       </>}</main></div></div></>;
 }

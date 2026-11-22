@@ -4,6 +4,7 @@ import json
 from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, Audit, canonical, checksum, new_id
+from foundary.resumes.domain.intake import IMPORT_OPERATIONS
 from foundary.runs.domain.model_result import validate_payload
 from foundary.runs.domain.execution import (
     AttemptAuthority, ERROR_MESSAGES, LEASE, STAGE_TIMEOUT, StageLease,
@@ -92,8 +93,9 @@ def verify_operation_snapshot(value, context):
 
 
 class PostgresOperationPreparationReader:
-    def __init__(self, db):
+    def __init__(self, db, source_admission=None):
         self.db = db
+        self.source_admission = source_admission
 
     def pending_executor(self, value):
         with self.db.connection() as conn:
@@ -105,18 +107,23 @@ class PostgresOperationPreparationReader:
             if existing:
                 assert_request_hash(existing["input_hash"], value.input_hash)
                 return None
+            if self.source_admission:
+                self.source_admission(conn, value.operation_type, context["body"])
         return context["body"]["executor"] if context["managed_executor"] else None
 
 
 class PostgresOperationCommands:
-    def __init__(self, db, *, accept_design=None):
+    def __init__(self, db, *, accept_design=None, source_admission=None):
         self.db = db
         self.accept_design = accept_design
+        self.source_admission = source_admission
 
     def prepare(self, value):
         with self.db.connection(write=True) as conn:
             context = snapshot(conn, value.snapshot_id)
             verify_operation_snapshot(value, context)
+            if self.source_admission:
+                self.source_admission(conn, value.operation_type, context["body"])
             created = conn.execute("""
                 INSERT INTO run_operations(operation_id,snapshot_id,operation_type,request_id,input_hash,status,actor,reason)
                 VALUES (%s,%s,%s,%s,%s,'preparing',%s,%s)
@@ -234,10 +241,12 @@ class PostgresOperationCommands:
 
 
 class PostgresStageQueue:
-    def __init__(self, db, *, lease=LEASE, stage_timeout=STAGE_TIMEOUT, adapter_type=None, store_design_result=None):
+    def __init__(self, db, *, lease=LEASE, stage_timeout=STAGE_TIMEOUT, adapter_type=None,
+                 store_design_result=None, store_resume_result=None):
         self.db = db
         self.adapter_type = adapter_type
         self.store_design_result = store_design_result
+        self.store_resume_result = store_resume_result
         self.lease = lease
         self.stage_timeout = stage_timeout
 
@@ -353,7 +362,8 @@ class PostgresStageQueue:
                     stale_attempt()
             result = validate_result(stage["kind"], result_json)
             interview = op["operation_type"] == OPERATION_KIND
-            if self.adapter_type or interview:
+            resume_import = op["operation_type"] in IMPORT_OPERATIONS
+            if self.adapter_type or interview or resume_import:
                 validate_payload(stage["kind"], result["payload"], interview=interview)
             output = checksum(result)
             if attempt["status"] == "succeeded":
@@ -370,6 +380,11 @@ class PostgresStageQueue:
                 if self.store_design_result is None:
                     state_conflict()
                 self.store_design_result(conn, authority.operation_id, stage["input"], authority.attempt_id, result["payload"])
+            if resume_import:
+                if self.store_resume_result is None:
+                    state_conflict()
+                context = snapshot(conn, op["snapshot_id"])["body"]
+                self.store_resume_result(conn, authority.operation_id, authority.attempt_id, context, result["payload"])
             conn.execute("UPDATE run_attempts SET finished_at=%s,output_checksum=%s WHERE attempt_id=%s",
                          (now, output, authority.attempt_id))
             conn.execute("UPDATE run_stages SET result_id=%s WHERE stage_id=%s",

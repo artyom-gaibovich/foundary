@@ -37,7 +37,7 @@ def edit_workspace(conn, value):
 
 
 @dataclass(frozen=True)
-class DesignExecutor:
+class ConnectedStageExecutor:
     connection: object
     availability: object
 
@@ -54,7 +54,7 @@ def design_services(db, connection, availability, resumes):
     decisions = PostgresDesignDecisions(db, edit_workspace)
     return (
         RunDesignUseCase(PostgresDesignRunReader(db), PostgresDesignRunWriter(db, persist_operation, instructions),
-                         DesignExecutor(connection, availability), resumes),
+                         ConnectedStageExecutor(connection, availability), resumes),
         CheckDesignUseCase(PostgresDesignCheckReader(db)),
         ApproveDesignUseCase(decisions),
         decisions.accept,

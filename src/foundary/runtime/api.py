@@ -18,6 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from foundary.common import ApplicationError, Audit, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
 from foundary.resumes.application.read import ReadVersionInput
+from foundary.resumes.application.sources import RESUME_SOURCE_KINDS
+from foundary.resumes.domain.intake import IMPORT_OPERATIONS
 from foundary.settings.application.revisions import SaveSettingsInput, ReadSettingsInput
 from foundary.settings.application.workspaces import (
     CheckSettingsInput, EditSettingsInput, ResolveInput, ReuseRuleInput, SettingsQuery,
@@ -25,6 +27,7 @@ from foundary.settings.application.workspaces import (
 from foundary.settings.domain.design_proposal import OPERATION_KIND as DESIGN_OPERATION
 from foundary.runs.application.connections import SaveConnection
 from foundary.runtime.design_api import design_routes
+from foundary.runtime.resume_api import resume_routes
 from foundary.runtime.runner_api import runner_routes
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
 from foundary.runs.application.execution import (
@@ -189,6 +192,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
     app = FastAPI(title="foundary", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.include_router(runner_routes(services, runner_token_file))
     app.include_router(design_routes(services))
+    app.include_router(resume_routes(services.resume_import))
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
@@ -335,6 +339,8 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
     def prepare_operation(body: OperationBody):
         if body.operation_type == DESIGN_OPERATION:
             raise ApplicationError("OPERATION_INPUT_INVALID", "Начните интервью в сессии разработки направления.")
+        if body.operation_type in IMPORT_OPERATIONS:
+            raise ApplicationError("OPERATION_INPUT_INVALID", "Начните операцию в рабочей области импорта резюме.")
         stages = tuple(StageDefinition(stage.kind, stage.title, canonical(stage.input), stage.review,
                                        stage.approval_required) for stage in body.stages)
         value = PrepareOperationInput(str(body.operation_id), str(body.snapshot_id), body.snapshot_hash,
@@ -364,6 +370,9 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
 
     @app.post("/api/files", status_code=201)
     def save_file(body: FileBody):
+        kind = body.provenance.get("kind")
+        if isinstance(kind, str) and kind in RESUME_SOURCE_KINDS:
+            raise ApplicationError("PROVENANCE_INVALID", "Для исходного резюме используйте сценарий импорта.")
         try:
             content = base64.b64decode(body.content_base64, validate=True)
         except (ValueError, binascii.Error):
