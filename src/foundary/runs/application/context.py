@@ -24,6 +24,7 @@ class SaveSnapshotInput:
     actor: str
     reason: str
     connection_id: str | None = None
+    demand_snapshot_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -43,12 +44,21 @@ class SavedOutput:
 
 
 class SaveSnapshotUseCase:
-    def __init__(self, snapshots: SnapshotWriteRepository, connections: FreezeConnectionUseCase):
+    def __init__(self, snapshots: SnapshotWriteRepository, connections: FreezeConnectionUseCase, read_demand=None):
         self.snapshots = snapshots
         self.connections = connections
+        self.read_demand = read_demand
 
     def execute(self, value: SaveSnapshotInput) -> SavedOutput:
         body = json.loads(value.body_json)
+        if value.demand_snapshot_id:
+            if body.get("demand") not in (None, {}):
+                raise ApplicationError("DEMAND_INPUT_CONFLICT", "Передайте содержимое спроса или идентификатор снимка.")
+            if self.read_demand is None:
+                raise ApplicationError("DEMAND_SNAPSHOT_NOT_FOUND", "Снимок спроса не найден.", 404)
+            demand = self.read_demand(value.demand_snapshot_id)
+            body["demand"] = {**demand["body"], "snapshot_id": value.demand_snapshot_id,
+                              "checksum": demand["checksum"]}
         managed = value.connection_id is not None
         if managed:
             if body.get("executor") not in (None, {}):

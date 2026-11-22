@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 dependencies = [
   "fastapi==0.115.6", "uvicorn==0.34.0", "psycopg[binary]==3.2.3",
   "jsonschema==4.23.0", "clickhouse-connect==0.8.11", "cryptography==46.0.3",
-  "pypdf==7.1.1"
+  "pypdf==7.1.1", "pymorphy3==2.0.6", "pymorphy3-dicts-ru==2.4.417150.4580142"
 ]
 
 [project.optional-dependencies]

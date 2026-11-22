@@ -15,92 +15,14 @@ store.frequency_repo; здесь — только лемматизация и п
   tf_per_doc — среднее число вхождений на вакансию, где лемма есть (tf/df).
 """
 
-from __future__ import annotations
+from pathlib import Path
+import sys
 
-import re
-from collections import Counter
-
-# Источники анализа: три текстовых (LLM-разбор) + skills (теги key_skills).
-TEXT_SOURCES = ("requirements", "responsibilities", "nice_to_have")
-ALL_SOURCES = TEXT_SOURCES + ("skills",)
-
-# Токен: слово из букв/цифр, допускаем внутренние . + # - (node.js, c++, ci/cd → ci, cd).
-TOKEN_RE = re.compile(r"[a-zа-яё0-9]+(?:[.+#-][a-zа-яё0-9]+)*", re.IGNORECASE)
-CYRILLIC_RE = re.compile(r"[а-яё]", re.IGNORECASE)
-
-
-def build_lemmatizer():
-    """MorphAnalyzer + кэш; латиница/тех.токены не лемматизируются."""
-    import pymorphy3
-
-    morph = pymorphy3.MorphAnalyzer()
-    cache: dict[str, str] = {}
-
-    def lemmatize(token: str) -> str:
-        token = token.lower()
-        if token in cache:
-            return cache[token]
-        lemma = morph.parse(token)[0].normal_form if CYRILLIC_RE.search(token) else token
-        cache[token] = lemma
-        return lemma
-
-    return lemmatize
-
-
-def analyze_words(rows, lemmatize, min_token_len, min_df):
-    """[(текст,)] → строки {word, df, df_pct, tf, tf_per_doc}, порог min_df, сортировка как в CSV."""
-    word_df: Counter = Counter()   # в скольких вакансиях встречена лемма
-    word_tf: Counter = Counter()   # всего вхождений
-    for (text,) in rows:
-        seen = set()
-        for raw in TOKEN_RE.findall((text or "").lower()):
-            if raw.isdigit():
-                continue
-            lemma = lemmatize(raw)
-            if len(lemma) < min_token_len:
-                continue
-            word_tf[lemma] += 1
-            seen.add(lemma)
-        for lemma in seen:
-            word_df[lemma] += 1
-
-    total = len(rows)
-    out = []
-    for lemma, df in word_df.items():
-        if df < min_df:
-            continue
-        tf = word_tf[lemma]
-        out.append({
-            "word": lemma,
-            "df": df,
-            "df_pct": round(100 * df / total, 1) if total else 0.0,
-            "tf": tf,
-            "tf_per_doc": round(tf / df, 2),
-        })
-    out.sort(key=lambda r: (-r["df"], -r["tf"], r["word"]))
-    return out
-
-
-def analyze_skills(rows, min_df):
-    """[(key_skills,)] → строки {skill, df, df_pct}, порог min_df, сортировка как в CSV."""
-    skill_df: Counter = Counter()
-    for (key_skills,) in rows:
-        if key_skills:
-            for skill in {c.strip().lower() for c in key_skills.split(",") if c.strip()}:
-                skill_df[skill] += 1
-
-    total = len(rows)
-    out = []
-    for skill, df in skill_df.items():
-        if df < min_df:
-            continue
-        out.append({
-            "skill": skill,
-            "df": df,
-            "df_pct": round(100 * df / total, 1) if total else 0.0,
-        })
-    out.sort(key=lambda r: (-r["df"], r["skill"]))
-    return out
+# Команды tools запускаются напрямую в отдельном виртуальном окружении.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from foundary.demand.domain.frequency import (  # noqa: E402
+    ALL_SOURCES, CYRILLIC_RE, TEXT_SOURCES, TOKEN_RE, analyze_skills, analyze_words, build_lemmatizer,
+)
 
 
 def build_niche_demand(client, *, search_query=None, experience=None, min_df=2,

@@ -27,6 +27,7 @@ from foundary.settings.application.workspaces import (
 from foundary.settings.domain.design_proposal import OPERATION_KIND as DESIGN_OPERATION
 from foundary.runs.application.connections import SaveConnection
 from foundary.runtime.design_api import design_routes
+from foundary.runtime.demand_api import demand_routes
 from foundary.runtime.resume_api import resume_routes
 from foundary.runtime.runner_api import runner_routes
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
@@ -115,6 +116,7 @@ class SnapshotBody(AuditBody):
     operation_id: UUID
     body: dict
     connection_id: UUID | None = None
+    demand_snapshot_id: UUID | None = None
 
 
 class ArtifactBody(AuditBody):
@@ -193,6 +195,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
     app.include_router(runner_routes(services, runner_token_file))
     app.include_router(design_routes(services))
     app.include_router(resume_routes(services.resume_import))
+    app.include_router(demand_routes(services))
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
@@ -317,8 +320,10 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
 
     @app.post("/api/runs/snapshots", status_code=201)
     def snapshot(body: SnapshotBody):
-        return asdict(services.save_snapshot.execute(SaveSnapshotInput(str(body.snapshot_id), str(body.operation_id), canonical(body.body), body.actor, body.reason,
-                                                                     optional_id(body.connection_id))))
+        value = SaveSnapshotInput(str(body.snapshot_id), str(body.operation_id), canonical(body.body),
+                                  body.actor, body.reason, optional_id(body.connection_id),
+                                  optional_id(body.demand_snapshot_id))
+        return asdict(services.save_snapshot.execute(value))
 
     @app.post("/api/runs/artifacts", status_code=201)
     def artifact(body: ArtifactBody):

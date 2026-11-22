@@ -50,7 +50,10 @@ from foundary.runs.infrastructure.execution_read import PostgresOperationReader
 from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
 from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
 from foundary.demand.application.vacancies import ReadVacanciesUseCase
+from foundary.demand.application.workspaces import DemandWorkspaces
 from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
+from foundary.demand.infrastructure.hh import HhVacancyReader
+from foundary.demand.infrastructure.postgres import PostgresDemandStore
 
 
 def validate_settings(kind, revision_id, definition_id, body):
@@ -88,6 +91,7 @@ class Services:
     save_file: SaveFileUseCase
     read_file: ReadFileUseCase
     read_vacancies: ReadVacanciesUseCase
+    demand: DemandWorkspaces
     read_unavailable: ReadUnavailableUseCase
     prepare_operation: PrepareOperationUseCase
     read_operations: ReadOperationsUseCase
@@ -131,6 +135,8 @@ def build_services(db, files_root, *, master_key_path=None):
     run_design, check_design, approve_design, accept_design = design_services(db, freeze, availability, reader)
     commands = PostgresOperationCommands(db, accept_design=accept_design, source_admission=require_reviewed_source)
     version_writer = PostgresVersionWriter(db)
+    vacancies = ClickHouseVacancyReader()
+    demand = DemandWorkspaces(vacancies, HhVacancyReader(), PostgresDemandStore(db))
     return Services(
         resume_import=resume_services(db, files_root, freeze, availability),
         accept_version=AcceptVersionUseCase(settings, version_writer, reader),
@@ -149,12 +155,13 @@ def build_services(db, files_root, *, master_key_path=None):
         check_design=check_design,
         approve_design=approve_design,
         read_imported_settings=ReadImportedSettingsUseCase(PostgresImportedSettingsReader(db)),
-        save_snapshot=SaveSnapshotUseCase(PostgresSnapshotWriter(db), freeze),
+        save_snapshot=SaveSnapshotUseCase(PostgresSnapshotWriter(db), freeze, demand.snapshot),
         save_artifact=SaveArtifactUseCase(PostgresArtifactWriter(db)),
         read_context=ReadContextUseCase(run_reader),
         save_file=SaveFileUseCase(LocalFileWriter(db, files_root)),
         read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
-        read_vacancies=ReadVacanciesUseCase(ClickHouseVacancyReader()),
+        read_vacancies=ReadVacanciesUseCase(vacancies),
+        demand=demand,
         read_unavailable=ReadUnavailableUseCase(run_reader),
         prepare_operation=PrepareOperationUseCase(
             commands, PostgresOperationPreparationReader(db, require_reviewed_source), availability,

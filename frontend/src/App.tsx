@@ -4,10 +4,10 @@ import { OperationsPage } from './operations/OperationsPage';
 import { ConnectionsPage } from './connections/ConnectionsPage';
 import { ProfessionDesignPage } from './design/ProfessionDesignPage';
 import { ResumeWorkspace } from './resumes/ResumeWorkspace';
+import { DemandPage } from './demand/DemandPage';
 import { type Version } from './resumes/model';
 
 type Definition = { sections: { key: string; label: string }[]; types: Record<string, { fields: { key: string; label: string; type: string }[] }> };
-type Vacancy = { vacancy_id: string; title: string | null; employer: string | null; description: string | null; key_skills: string | null };
 type Storage = { backend: 'pending' | 'postgres'; versions: number; demand_source: string; unavailable_references: number };
 type State<T> = { loading: boolean; value?: T; error?: string };
 const labels: Record<string, string> = { resume: 'Основные сведения', experience: 'Опыт работы', education: 'Образование', language: 'Языки', skill: 'Профессиональные навыки', contact_other: 'Дополнительные контакты', resume_specialization: 'Специализации', resume_employment_type: 'Занятость', full_name: 'Имя', company: 'Компания', position: 'Должность', name: 'Название', description: 'Описание', text: 'Достижение', technology: 'Технология', about_summary: 'О себе', about_motivation: 'Мотивация', desired_title: 'Желаемая должность', period_start: 'Начало', period_end: 'Окончание', institution: 'Учебное заведение', specialty: 'Специальность', graduation_year: 'Год окончания', level: 'Уровень', city: 'Город', phone: 'Телефон', email: 'Электронная почта', value: 'Значение', professional: 'Профессиональные навыки', personal: 'Личные сведения', skills: 'Навыки', languages: 'Языки', about: 'О себе' };
@@ -105,7 +105,6 @@ export function App() {
   const [menu, setMenu] = useState(false);
   const status = useData<Storage>('/api/storage', revision);
   const resumes = useData<{ versions: Version[] }>('/api/versions', revision);
-  const vacancies = useData<{ vacancies: Vacancy[] }>(route === 'demand' ? '/api/vacancies' : '/api/versions', revision);
   const versions = resumes.value?.versions ?? [];
   const retry = () => setRevision(value => value + 1);
   const editing = route === 'professions' || route === 'rules';
@@ -125,9 +124,5 @@ export function App() {
       <ResumeWorkspace versions={versions} versionsLoading={resumes.loading} versionsError={resumes.error}
         revision={revision} refresh={retry} activated={status.value?.backend === 'postgres'} guard={guard}
         renderVersion={version => <ResumeDocument key={version.version_id} version={version} />} />
-      </> : <><div className="heading"><div><h1>Готовые вакансии</h1><p>Спрос из существующего источника вакансий.</p></div><button onClick={retry}>Обновить</button></div>
-      <StateMessage state={status} retry={retry} />{status.value?.backend === 'pending' && <div className="notice" role="status">Перенос ещё не проверен. Сохранение новых данных станет доступно после сверки источника.</div>}
-      {Boolean(status.value?.unavailable_references) && <div className="notice" role="status">В исходной истории {status.value?.unavailable_references} ссылок на отсутствующие версии. Все исходные метки сохранены. <a href="/api/history/unavailable" target="_blank" rel="noreferrer">Просмотреть недоступные ссылки</a></div>}
-      <StateMessage state={vacancies} retry={retry} />{!vacancies.loading && !vacancies.error && (vacancies.value?.vacancies?.length ? <div className="vacancies">{vacancies.value.vacancies.map(v => <article key={v.vacancy_id}><h2>{v.title ?? 'Без названия'}</h2><p className="muted">{v.employer ?? 'Работодатель не указан'}</p><p>{v.key_skills}</p><details><summary>Описание вакансии</summary><p className="preformatted">{v.description ?? 'Описание отсутствует.'}</p></details></article>)}</div> : <section className="empty"><h2>В источнике нет вакансий</h2><p>Обновите список после подготовки данных.</p></section>)}
-      </>}</main></div></div></>;
+      </> : <DemandPage />}</main></div></div></>;
 }
