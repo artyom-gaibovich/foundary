@@ -1,4 +1,4 @@
-.settings-page {
+:is(.settings-page, .design-page) {
   --settings-muted: #a9b6c5;
   --settings-surface: #161c24;
   --settings-subtle: #121920;
@@ -17,14 +17,14 @@
 .settings-page h2, .settings-page h3, .settings-page h4 { overflow-wrap: anywhere; }
 .settings-page h4 { font-size: 15px; margin: 0; }
 .settings-page small { display: block; color: var(--settings-muted); font-size: 13px; line-height: 1.5; }
-.settings-page .settings-primary {
+:is(.settings-page, .design-page) .settings-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #09131c;
   font-weight: 650;
 }
-.settings-page .settings-primary:enabled:hover { background: #82c0ff; }
-.settings-page .settings-primary:disabled:hover { background: var(--accent); }
+:is(.settings-page, .design-page) .settings-primary:enabled:hover { background: #82c0ff; }
+:is(.settings-page, .design-page) .settings-primary:disabled:hover { background: var(--accent); }
 
 .settings-layout {
   display: grid;

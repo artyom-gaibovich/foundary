@@ -36,8 +36,10 @@ class PostgresOperationReader:
                 SELECT o.*,snapshot.checksum AS snapshot_hash,
                        snapshot.body#>>'{executor,model}' AS model,
                        CASE WHEN snapshot.managed_executor THEN snapshot.body#>'{executor}' END AS executor,
-                       snapshot.body#>>'{source_document,version_id}' AS source_version_id
+                       snapshot.body#>>'{source_document,version_id}' AS source_version_id,
+                       design.session_id AS design_session_id
                 FROM run_operations o JOIN run_snapshots snapshot USING (snapshot_id)
+                LEFT JOIN profession_design_messages design ON design.operation_id=o.operation_id
                 WHERE o.operation_id=%s
                 """, (operation_id,)).fetchone()
             if op is None:

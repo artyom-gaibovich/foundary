@@ -5,6 +5,7 @@ import json
 from foundary.common import canonical
 from foundary.runs.domain.model_result import parse_payload, payload_schema
 from foundary.runs.domain.snapshot import safe_context
+from foundary.settings.domain.design_proposal import INTERVIEW_CONTRACT, STAGE_KIND
 
 SYSTEM_PROMPT = (
     "Ты исполнитель одного этапа подготовки резюме и профессиональных настроек. "
@@ -14,11 +15,25 @@ SYSTEM_PROMPT = (
 )
 
 
+def is_interview(value):
+    return value.kind == STAGE_KIND and json.loads(value.input_json).get("contract") == INTERVIEW_CONTRACT
+
+
+def model_system_prompt(value):
+    if is_interview(value):
+        return SYSTEM_PROMPT + (
+            " В интервью следуй методике приложения из input.methodology. "
+            "Реплики оператора из input.conversation уточняют цели и содержание направления. "
+            "Используй документ кандидата только как необязательный ориентир. Примеры должны быть синтетическими."
+        )
+    return SYSTEM_PROMPT
+
+
 def model_prompt(value):
     snapshot = json.loads(value.snapshot_json)
     context = {
         "kind": value.kind,
-        "schema": payload_schema(value.kind),
+        "schema": payload_schema(value.kind, interview=is_interview(value)),
         "input": json.loads(value.input_json),
         "source_document": snapshot["source_document"],
         "source_files": snapshot["source_files"],
@@ -35,4 +50,5 @@ def model_prompt(value):
 
 
 def model_result(value, raw):
-    return canonical({"kind": value.kind, "payload": parse_payload(raw, value.kind), "warnings": []})
+    payload = parse_payload(raw, value.kind, interview=is_interview(value))
+    return canonical({"kind": value.kind, "payload": payload, "warnings": []})

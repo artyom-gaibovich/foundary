@@ -14,6 +14,7 @@ from foundary.runs.infrastructure.connections import (
 from foundary.runs.infrastructure.model_provider import OpenAIChatProvider
 from foundary.runs.infrastructure.vault import LocalCredentialVault
 from foundary.runs.infrastructure.worker import StageWorker
+from foundary.runtime.design_services import design_services
 from foundary.common import ApplicationError
 from foundary.resumes.application.accept import AcceptVersionUseCase
 from foundary.resumes.application.accept_result import AcceptResumeResultUseCase
@@ -23,6 +24,11 @@ from foundary.resumes.domain.validation import validate_definition
 from foundary.runs.domain.snapshot import safe_context
 from foundary.settings.application.revisions import SaveSettingsUseCase, ReadSettingsUseCase
 from foundary.settings.application.imported import ReadImportedSettingsUseCase
+from foundary.settings.application.design_session import ReadDesignUseCase, SaveDesignMessageUseCase, StartDesignUseCase
+from foundary.settings.application.design_interview import RunDesignUseCase
+from foundary.settings.application.design_proposal import ApproveDesignUseCase, CheckDesignUseCase
+from foundary.settings.infrastructure.design_proposal import store_design_result
+from foundary.settings.infrastructure.design_session import PostgresDesignMessageWriter, PostgresDesignReader, PostgresDesignSessionWriter
 from foundary.settings.application.workspaces import CheckSettingsUseCase, EditSettingsUseCase, QuerySettingsUseCase, ResolveSettingsUseCase, ReuseRuleUseCase
 from foundary.settings.infrastructure.workspaces import PostgresImportedSettingsReader, PostgresWorkspaceReader, PostgresWorkspaceWriter
 from foundary.settings.infrastructure.postgres import PostgresSettingsWriter, PostgresSettingsReader
@@ -65,6 +71,12 @@ class Services:
     query_settings: QuerySettingsUseCase
     resolve_settings: ResolveSettingsUseCase
     reuse_rule: ReuseRuleUseCase
+    read_design: ReadDesignUseCase
+    start_design: StartDesignUseCase
+    save_design_message: SaveDesignMessageUseCase
+    run_design: RunDesignUseCase
+    check_design: CheckDesignUseCase
+    approve_design: ApproveDesignUseCase
     read_imported_settings: ReadImportedSettingsUseCase
     save_snapshot: SaveSnapshotUseCase
     save_artifact: SaveArtifactUseCase
@@ -96,7 +108,7 @@ def build_provider(db, master_key_path=None):
 
 def build_provider_worker(db, worker_id):
     _, _, provider = build_provider(db)
-    queue = PostgresStageQueue(db, adapter_type=PROVIDER)
+    queue = PostgresStageQueue(db, adapter_type=PROVIDER, store_design_result=store_design_result)
     return StageWorker(queue, worker_id, dict.fromkeys(SUPPORTED_KINDS, provider))
 
 
@@ -110,7 +122,9 @@ def build_services(db, files_root, *, master_key_path=None):
     workspaces = PostgresWorkspaceReader(db)
     edit_settings = EditSettingsUseCase(workspaces, PostgresWorkspaceWriter(db))
     run_reader = PostgresRunReader(db)
-    commands = PostgresOperationCommands(db)
+    freeze = FreezeConnectionUseCase(connections)
+    run_design, check_design, approve_design, accept_design = design_services(db, freeze, availability, reader)
+    commands = PostgresOperationCommands(db, accept_design=accept_design)
     version_writer = PostgresVersionWriter(db)
     return Services(
         accept_version=AcceptVersionUseCase(settings, version_writer, reader),
@@ -122,8 +136,14 @@ def build_services(db, files_root, *, master_key_path=None):
         query_settings=QuerySettingsUseCase(workspaces),
         resolve_settings=ResolveSettingsUseCase(workspaces),
         reuse_rule=ReuseRuleUseCase(workspaces, edit_settings),
+        read_design=ReadDesignUseCase(PostgresDesignReader(db)),
+        start_design=StartDesignUseCase(PostgresDesignSessionWriter(db)),
+        save_design_message=SaveDesignMessageUseCase(PostgresDesignMessageWriter(db)),
+        run_design=run_design,
+        check_design=check_design,
+        approve_design=approve_design,
         read_imported_settings=ReadImportedSettingsUseCase(PostgresImportedSettingsReader(db)),
-        save_snapshot=SaveSnapshotUseCase(PostgresSnapshotWriter(db), FreezeConnectionUseCase(connections)),
+        save_snapshot=SaveSnapshotUseCase(PostgresSnapshotWriter(db), freeze),
         save_artifact=SaveArtifactUseCase(PostgresArtifactWriter(db)),
         read_context=ReadContextUseCase(run_reader),
         save_file=SaveFileUseCase(LocalFileWriter(db, files_root)),
@@ -135,7 +155,7 @@ def build_services(db, files_root, *, master_key_path=None):
         cancel_operation=CancelOperationUseCase(commands),
         retry_operation=RetryOperationUseCase(commands),
         decide_operation=DecideOperationUseCase(commands),
-        stage_queue=PostgresStageQueue(db),
+        stage_queue=PostgresStageQueue(db, store_design_result=store_design_result),
         deliver_acceptance_events=DeliverAcceptanceEventsUseCase(
             PostgresAcceptanceOutbox(db), AcceptResumeResultUseCase(settings, version_writer, reader),
         ),
@@ -144,5 +164,5 @@ def build_services(db, files_root, *, master_key_path=None):
         check_connection=CheckConnectionUseCase(connections, connection_writer, availability),
         runner_presence=runner_presence,
         runner_writer=PostgresRunnerWriter(db),
-        runner_queue=PostgresStageQueue(db, adapter_type=CODEX),
+        runner_queue=PostgresStageQueue(db, adapter_type=CODEX, store_design_result=store_design_result),
     )

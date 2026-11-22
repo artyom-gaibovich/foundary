@@ -23,6 +23,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "foundary.resumes.domain" = ["grammar.schema.json"]
+"foundary.settings" = ["profession-design/SKILL.md"]
 "foundary.storage" = ["legacy_catalog.json"]
 
 [tool.pytest.ini_options]

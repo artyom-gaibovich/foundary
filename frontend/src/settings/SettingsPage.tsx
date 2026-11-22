@@ -73,7 +73,9 @@ function SavedHistory({ form, open, updated }: { form: Form; open: (entry: Histo
   </li>)}</ol>;
 }
 
-export function SettingsPage({ professions, guard }: { professions: boolean; guard: MutableRefObject<NavigationGuard | undefined> }) {
+export function SettingsPage({ professions, guard, initialDefinitionId }: {
+  professions: boolean; guard: MutableRefObject<NavigationGuard | undefined>; initialDefinitionId?: string;
+}) {
   const [catalog, setCatalog] = useState<Summary[]>();
   const [catalogError, setCatalogError] = useState<Error>();
   const [counter, setCounter] = useState(0);
@@ -111,11 +113,12 @@ export function SettingsPage({ professions, guard }: { professions: boolean; gua
       setCatalog(value.workspaces);
       if (initialized.current) return;
       initialized.current = true;
-      const first = value.workspaces.find(item => professions ? item.kind === 'profession' : item.kind !== 'profession');
+      const eligible = value.workspaces.filter(item => professions ? item.kind === 'profession' : item.kind !== 'profession');
+      const first = eligible.find(item => item.definition_id === initialDefinitionId) ?? eligible[0];
       if (first) void choose(first.definition_id);
     }).catch(problem => { if (!controller.signal.aborted) setCatalogError(problem); });
     return () => controller.abort();
-  }, [counter, professions]);
+  }, [counter, professions, initialDefinitionId]);
 
   function leave(next: () => void, discard?: () => void) {
     if (dirty) setPending({ next, discard });

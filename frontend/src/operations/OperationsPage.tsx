@@ -25,6 +25,7 @@ type Acceptance = {
 };
 type Operation = Summary & {
   snapshot_id: string; model: string | null; source_version_id: string | null;
+  design_session_id: string | null;
   stages: Stage[]; attempts: Attempt[]; transitions: Transition[]; actions: Action[];
   decision_target: DecisionTarget | null; acceptance: Acceptance | null; actor: string;
 };
@@ -39,7 +40,7 @@ const statuses: Record<string, string> = {
 };
 const types: Record<string, string> = {
   adaptation: 'Адаптация резюме', resume_parse: 'Разбор резюме', resume_proposal: 'Черновик резюме',
-  profession_proposal: 'Подготовка направления', semantic_review: 'Смысловая проверка',
+  profession_proposal: 'Подготовка направления', profession_design: 'Интервью направления', semantic_review: 'Смысловая проверка',
   cover_letter: 'Сопроводительное письмо', rejection_analysis: 'Анализ отказа',
 };
 const actionNames: Record<Action, string> = {
@@ -159,7 +160,8 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const activeStage = operation.stages.find(stage => !['succeeded', 'cancelled'].includes(stage.status));
-  const actions = actionsOrdered.filter(action => operation.actions.includes(action));
+  const actions = actionsOrdered.filter(action => operation.actions.includes(action) &&
+    (!operation.design_session_id || action !== 'accept' && action !== 'approve'));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -202,6 +204,7 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
     {operation.status === 'cancel_requested' && <p className="notice" role="status">Ответ уже не будет принят. Ожидаем подтверждения остановки или истечения аренды.</p>}
     {operation.status === 'waiting_decision' && activeStage?.result &&
       <SavedData title="Посмотреть результат перед решением" value={activeStage.result} />}
+    {operation.design_session_id && <p><a href={`/profession-design?session=${operation.design_session_id}`}>Открыть разговор в сессии разработки</a></p>}
     {actions.length > 0 && <div className="operation-actions">
       {actions.map(action => <button key={action} type="button" disabled={stale || submitting}
         className={action === 'cancel' ? 'operation-danger' : 'operation-primary'}

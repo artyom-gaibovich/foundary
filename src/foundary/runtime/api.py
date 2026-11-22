@@ -22,7 +22,9 @@ from foundary.settings.application.revisions import SaveSettingsInput, ReadSetti
 from foundary.settings.application.workspaces import (
     CheckSettingsInput, EditSettingsInput, ResolveInput, ReuseRuleInput, SettingsQuery,
 )
+from foundary.settings.domain.design_proposal import OPERATION_KIND as DESIGN_OPERATION
 from foundary.runs.application.connections import SaveConnection
+from foundary.runtime.design_api import design_routes
 from foundary.runtime.runner_api import runner_routes
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
 from foundary.runs.application.execution import (
@@ -186,6 +188,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
 
     app = FastAPI(title="foundary", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.include_router(runner_routes(services, runner_token_file))
+    app.include_router(design_routes(services))
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
@@ -330,6 +333,8 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
 
     @app.post("/api/operations", status_code=201)
     def prepare_operation(body: OperationBody):
+        if body.operation_type == DESIGN_OPERATION:
+            raise ApplicationError("OPERATION_INPUT_INVALID", "Начните интервью в сессии разработки направления.")
         stages = tuple(StageDefinition(stage.kind, stage.title, canonical(stage.input), stage.review,
                                        stage.approval_required) for stage in body.stages)
         value = PrepareOperationInput(str(body.operation_id), str(body.snapshot_id), body.snapshot_hash,

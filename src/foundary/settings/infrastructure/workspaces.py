@@ -43,6 +43,17 @@ def load_workspace(conn, definition_id):
     }
 
 
+def load_entry(conn, definition_id, revision_id):
+    row = conn.execute("""
+        SELECT r.*,e.stage FROM settings_revisions r
+        JOIN settings_workspace_entries e USING (revision_id)
+        WHERE r.definition_id=%s AND r.revision_id=%s
+    """, (definition_id, revision_id)).fetchone()
+    if row is None:
+        raise ApplicationError("SETTINGS_NOT_FOUND", "Редакция этой рабочей области не найдена.", 404)
+    return row
+
+
 class PostgresWorkspaceReader:
     def __init__(self, db):
         self.db = db
@@ -66,14 +77,7 @@ class PostgresWorkspaceReader:
 
     def entry(self, definition_id, revision_id):
         with self.db.connection() as conn:
-            row = conn.execute("""
-                SELECT r.*,e.stage FROM settings_revisions r
-                JOIN settings_workspace_entries e USING (revision_id)
-                WHERE r.definition_id=%s AND r.revision_id=%s
-            """, (definition_id, revision_id)).fetchone()
-        if row is None:
-            raise ApplicationError("SETTINGS_NOT_FOUND", "Редакция этой рабочей области не найдена.", 404)
-        return row
+            return load_entry(conn, definition_id, revision_id)
 
     def active_workspaces(self):
         with self.db.connection() as conn:

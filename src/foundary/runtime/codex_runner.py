@@ -18,7 +18,7 @@ from psycopg import OperationalError
 
 from foundary.common import ApplicationError, canonical, new_id
 from foundary.runs.application.executor import StageExecutionError
-from foundary.runs.application.model_context import SYSTEM_PROMPT, model_prompt, model_result
+from foundary.runs.application.model_context import model_prompt, model_result, model_system_prompt
 from foundary.runs.domain.connection import RUNNER_PULSE_SECONDS, require_model
 from foundary.runs.domain.execution import AttemptAuthority, MAX_RESULT_BYTES, POLL, StageLease
 from foundary.runs.domain.model_result import SUPPORTED_KINDS
@@ -85,7 +85,7 @@ class CodexExecutor:
             output = path / "response.json"
             schema.write_text(canonical(CODEX_SCHEMA), encoding="utf-8")
             request = path / "context.txt"
-            instructions = (SYSTEM_PROMPT + " Помести сериализованный JSON полезной нагрузки в поле payload_json "
+            instructions = (model_system_prompt(value) + " Помести сериализованный JSON полезной нагрузки в поле payload_json "
                             "выходной схемы Codex.")
             request.write_text(instructions + "\n\n" + model_prompt(value), encoding="utf-8")
             with request.open("rb") as material:

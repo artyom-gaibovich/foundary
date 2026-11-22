@@ -7,7 +7,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from foundary.common import ApplicationError, canonical
 from foundary.runs.application.executor import StageExecutionError
-from foundary.runs.application.model_context import SYSTEM_PROMPT, model_prompt, model_result
+from foundary.runs.application.model_context import model_prompt, model_result, model_system_prompt
 from foundary.runs.domain.connection import provider_endpoint
 from foundary.runs.domain.execution import MAX_RESULT_BYTES
 from foundary.runs.domain.model_result import invalid_result
@@ -35,7 +35,7 @@ class OpenAIChatProvider:
         try:
             if stop.is_set():
                 raise StageExecutionError("EXECUTOR_UNAVAILABLE")
-            raw = self._request(connection, SYSTEM_PROMPT, model_prompt(value), value.deadline_seconds)
+            raw = self._request(connection, model_system_prompt(value), model_prompt(value), value.deadline_seconds)
             return model_result(value, raw)
         except ApplicationError as error:
             raise StageExecutionError(error.code) from None

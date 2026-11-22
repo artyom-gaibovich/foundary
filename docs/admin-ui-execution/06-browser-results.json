@@ -1,0 +1,60 @@
+{
+  "browser": "Chromium 159.0.8154.6",
+  "desktop": {
+    "width": 1440,
+    "height": 1000
+  },
+  "mobile": {
+    "width": 390,
+    "height": 844
+  },
+  "provider": "Локальная синтетическая подмена Chat Completions",
+  "scenarios": [
+    {
+      "scenario": "Пустая библиотека и начало интервью",
+      "passed": true,
+      "resumes": 0
+    },
+    {
+      "scenario": "Несохранённый ввод",
+      "passed": true,
+      "persisted_on_navigation": true
+    },
+    {
+      "scenario": "Отклонённое предложение",
+      "passed": true,
+      "active_revision": null
+    },
+    {
+      "scenario": "Ошибка исполнителя и явный повтор",
+      "passed": true,
+      "outcome": "succeeded"
+    },
+    {
+      "scenario": "Сравнение, принятие и отдельное утверждение",
+      "passed": true,
+      "examples_checked": 1
+    },
+    {
+      "scenario": "Конфликт редакций",
+      "passed": true,
+      "input_preserved": true,
+      "concurrent_edit_preserved": true
+    },
+    {
+      "scenario": "Восстановление через историю",
+      "passed": true,
+      "immutable_history": true
+    },
+    {
+      "scenario": "Длинный разговор и узкий экран",
+      "passed": true,
+      "viewport": 390,
+      "document": 390,
+      "chat_height": 380,
+      "chat_scroll_height": 13262,
+      "turns": 29,
+      "browser_errors": []
+    }
+  ]
+}

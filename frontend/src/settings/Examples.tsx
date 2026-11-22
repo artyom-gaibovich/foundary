@@ -11,7 +11,7 @@ function entityName(entity: Entity, structure: Structure) {
   return values.find(value => typeof value === 'string' && value.trim()) as string | undefined ?? 'Новая запись';
 }
 
-function DocumentPreview({ structure, document }: { structure: Structure; document: ExampleDocument }) {
+export function DocumentPreview({ structure, document }: { structure: Structure; document: ExampleDocument }) {
   const byId = new Map(document.entities.map(entity => [entity.id, entity]));
   function render(id: string, ancestors: string[] = []): ReactNode {
     const entity = byId.get(id);

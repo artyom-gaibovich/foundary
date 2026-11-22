@@ -10,6 +10,7 @@ from foundary.runs.domain.execution import (
     assert_request_hash, assert_result_hash, cancelled_error, check_transition,
     retry_at, stale_attempt, state_conflict, validate_result, validate_resume_proposal,
 )
+from foundary.settings.domain.design_proposal import OPERATION_KIND
 
 SYSTEM = "execution"
 UNFINISHED = "status NOT IN ('succeeded','cancelled')"
@@ -108,8 +109,9 @@ class PostgresOperationPreparationReader:
 
 
 class PostgresOperationCommands:
-    def __init__(self, db):
+    def __init__(self, db, *, accept_design=None):
         self.db = db
+        self.accept_design = accept_design
 
     def prepare(self, value):
         with self.db.connection(write=True) as conn:
@@ -201,6 +203,10 @@ class PostgresOperationCommands:
             elif not result:
                 set_ready(conn, op, stage, decision.audit)
             else:
+                if op["operation_type"] == OPERATION_KIND:
+                    if self.accept_design is None:
+                        state_conflict()
+                    self.accept_design(conn, operation_id, decision)
                 if stage["review"] == "resume":
                     self._accepted_resume(conn, op, context, result, decision)
                 transition(conn, "stage", stage, "succeeded", decision.audit, operation_id, stage["stage_id"])
@@ -228,9 +234,10 @@ class PostgresOperationCommands:
 
 
 class PostgresStageQueue:
-    def __init__(self, db, *, lease=LEASE, stage_timeout=STAGE_TIMEOUT, adapter_type=None):
+    def __init__(self, db, *, lease=LEASE, stage_timeout=STAGE_TIMEOUT, adapter_type=None, store_design_result=None):
         self.db = db
         self.adapter_type = adapter_type
+        self.store_design_result = store_design_result
         self.lease = lease
         self.stage_timeout = stage_timeout
 
@@ -345,8 +352,9 @@ class PostgresStageQueue:
                 if attempt["status"] != "running":
                     stale_attempt()
             result = validate_result(stage["kind"], result_json)
-            if self.adapter_type:
-                validate_payload(stage["kind"], result["payload"])
+            interview = op["operation_type"] == OPERATION_KIND
+            if self.adapter_type or interview:
+                validate_payload(stage["kind"], result["payload"], interview=interview)
             output = checksum(result)
             if attempt["status"] == "succeeded":
                 assert_result_hash(attempt["output_checksum"], output)
@@ -358,6 +366,10 @@ class PostgresStageQueue:
             audit = Audit(authority.worker_id, "Сохранён проверенный ответ")
             conn.execute("INSERT INTO run_results(result_id,body,checksum) VALUES (%s,%s,%s)",
                          (authority.attempt_id, Jsonb(result), output))
+            if interview:
+                if self.store_design_result is None:
+                    state_conflict()
+                self.store_design_result(conn, authority.operation_id, stage["input"], authority.attempt_id, result["payload"])
             conn.execute("UPDATE run_attempts SET finished_at=%s,output_checksum=%s WHERE attempt_id=%s",
                          (now, output, authority.attempt_id))
             conn.execute("UPDATE run_stages SET result_id=%s WHERE stage_id=%s",
