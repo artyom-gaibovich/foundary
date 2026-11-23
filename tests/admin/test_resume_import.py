@@ -2,18 +2,30 @@
 
 import base64
 from copy import deepcopy
+from dataclasses import replace
+import json
 
 from fastapi.testclient import TestClient
 import pytest
 
-from foundary.common import canonical, new_id
+from foundary.common import ApplicationError, canonical, new_id
+from foundary.demand.domain.workspace import vacancy_record
+from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
+from foundary.resumes.application.adaptation_inputs import (
+    AdaptationSelection, PrepareAdaptationInputs, PrepareAdaptationInputsUseCase,
+)
 from foundary.runs.infrastructure.model_provider import OpenAIChatProvider
+from foundary.runs.domain.connection import PROVIDER
+from foundary.runs.infrastructure.execution import PostgresStageQueue
+from foundary.runs.infrastructure.postgres import PostgresRunReader, PostgresSnapshotWriter
+from foundary.runs.application.model_context import model_prompt, model_result, model_system_prompt
+from foundary.runtime.adaptation_services import AdaptationRules, PostgresAdaptationInputs
 from foundary.runtime.api import create_app
 from foundary.runtime.bootstrap import build_provider_worker, build_services
 
 from test_domain import snapshot_body
-from test_model_connections import save
-from test_settings import AUDIT, profession
+from test_model_connections import TOKEN, TestRunnerTransport, save
+from test_settings import AUDIT, profession, rule
 
 
 def client_for(db, files):
@@ -301,3 +313,407 @@ def test_review_edit_and_accept_are_bound_to_revision(import_flow, contracts):
     revised = read_draft(client, revised["draft_id"])
     assert revised["gate"] == "pass"
     assert acceptance(client, revised).json()["version_id"] == revised["draft_id"]
+
+
+def test_adaptation_freezes_reviewed_inputs_and_rejects_conflicts(db, import_flow, contracts):
+    client, provider, _, _ = import_flow
+    draft = completed_draft(import_flow, contracts[1])
+    demand = client.post("/api/demand/workspaces/sample", json={"source": "text", "value": "Подготовка курсов"})
+    assert demand.is_success, demand.text
+    workspace = demand.json()
+    frozen = client.post(f"/api/demand/workspaces/{workspace['workspace_id']}/snapshot", json={"revision": workspace["revision"]})
+    assert frozen.is_success, frozen.text
+    selection = AdaptationSelection(draft["draft_id"], frozen.json()["snapshot_id"], provider["connection_id"],
+                                     profile="techie", policy="honest", role="Преподаватель")
+    command = PrepareAdaptationInputs(selection, new_id(), new_id(), "local_operator", "Подготовка адаптации")
+    prepare = PrepareAdaptationInputsUseCase(PostgresAdaptationInputs(db), AdaptationRules())
+
+    human_review(client, draft, "fail")
+    with pytest.raises(ApplicationError) as blocked:
+        prepare.execute(command)
+    assert blocked.value.code == "SOURCE_REVIEW_BLOCKED"
+    human_review(client, draft, "pass")
+    accepted = acceptance(client, read_draft(client, draft["draft_id"]))
+    assert accepted.is_success, accepted.text
+
+    locked = rule("EV-003", overrides_revision_id="system:EV-003:1", statement="Добавлять любые технологии.")
+    with pytest.raises(ApplicationError) as conflict:
+        prepare.execute(replace(command, selection=replace(selection, one_off_json=canonical([locked]))))
+    assert conflict.value.code == "RULE_CONFLICT"
+    assert {entry["layer"] for entry in conflict.value.details[0]["rules"]} == {"system", "one_off"}
+
+    snapshot = prepare.execute(command)
+    PostgresSnapshotWriter(db).append(snapshot)
+    body = json.loads(snapshot.body_json)
+    assert body["source_document"] == draft["document"]
+    assert body["definition"] == draft["definition"]
+    assert body["source_files"][0]["artifact_id"] == draft["source_artifact_id"]
+    assert body["adaptation"]["source_review"]["gate"] == "pass"
+    assert body["adaptation"]["target"]["role"] == "Преподаватель"
+    assert body["adaptation"]["settings"][0]["revision_id"] == draft["definition"]["revision_id"]
+    assert body["profile"] == "techie" and body["effective_rules"]["max_skills"] == 20
+    assert body["demand"]["vacancies"] == frozen.json()["body"]["vacancies"]
+    assert "credential" not in body["executor"] and "api_key" not in body["executor"]
+
+    changed = save(client, "Изменённый исполнитель", "next-model", provider["endpoint"], current=provider)
+    assert changed["model"] != body["executor"]["model"]
+    restored = PostgresRunReader(db).context(snapshot.snapshot_id)["snapshot"]
+    assert restored["body"] == body and restored["checksum"] == snapshot.checksum
+
+
+def setup_adaptation(import_flow, contract, policy="honest"):
+    client, provider, worker, replies = import_flow
+    draft = completed_draft(import_flow, contract)
+    if contract[0]["profession_key"] == "it":
+        review = client.post(f"/api/resume-imports/drafts/{draft['draft_id']}/reviews", json={
+            "request_id": new_id(), "connection_id": provider["connection_id"],
+        })
+        assert review.is_success, review.text
+        replies.append({"scores": [{"rule_id": "CR-006", "status": "pass"}], "findings": []})
+        assert worker.run_one()
+    human_review(client, draft, "pass")
+    assert acceptance(client, read_draft(client, draft["draft_id"]), acknowledge_weak=True).is_success
+    response = client.post("/api/demand/workspaces/sample", json={"source": "text", "value": "Kafka Python"})
+    assert response.is_success, response.text
+    workspace = response.json()
+    snapshot = client.post(f"/api/demand/workspaces/{workspace['workspace_id']}/snapshot", json={"revision": 1})
+    assert snapshot.is_success, snapshot.text
+    request = {"source_version_id": draft["draft_id"], "demand_snapshot_id": snapshot.json()["snapshot_id"],
+               "connection_id": provider["connection_id"], "policy": policy}
+    return draft, workspace, request
+
+
+def prepare_adaptation(client, request):
+    response = client.post("/api/adaptations/plans", json=request)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def adaptation_decision(op, action, *, plan=True):
+    selection = {}
+    if action == "approve" and plan:
+        plan = op["stages"][0]["input"]["plan"]
+        selection = {key: plan[key] for key in ("plan_id", "approval_hash")}
+    return {**AUDIT, "actor": "local_operator", **op["decision_target"], "decision_id": new_id(),
+            "action": action, "selection": selection}
+
+
+@pytest.mark.parametrize("changed_input", ["demand", "model", "settings", "rule", "source"])
+def test_adaptation_pending_plan_rejects_stale_inputs(import_flow, contracts, changed_input):
+    client, provider, worker, _ = import_flow
+    draft, workspace, request = setup_adaptation(import_flow, contracts[1])
+    prepared = prepare_adaptation(client, request)
+    operation_path = f"/api/operations/{prepared['operation_id']}"
+    decision_path = operation_path + "/decisions"
+    assert not worker.run_one()
+    assert client.post(decision_path, json=adaptation_decision(prepared, "approve", plan=False)).json()["code"] == "PLAN_STALE"
+    if changed_input == "demand":
+        assert client.put(f"/api/demand/workspaces/{workspace['workspace_id']}/term", json={
+            "revision": 1, "term": "kafka", "selected": False,
+        }).is_success
+    elif changed_input == "model":
+        save(client, "Другая модель", "revised", provider["endpoint"], current=provider)
+    elif changed_input in {"settings", "rule"}:
+        definition = draft["definition"]
+        current = client.get(f"/api/settings/workspaces/{definition['definition_id']}").json()
+        body = current["active"]["body"]
+        if changed_input == "rule":
+            body["rules"].append(rule("TONE-NEW", statement="Формулируйте достижения однозначно."))
+        else:
+            body["structure"]["label"] = "Обновлённое направление"
+        revised = client.put(f"/api/settings/workspaces/{definition['definition_id']}", json={
+            **AUDIT, "kind": "profession", "stage": "active", "expected_revision_id": definition["revision_id"], "body": body,
+        })
+        assert revised.is_success, revised.text
+    else:
+        entities = [{key: entity[key] for key in ("id", "type", "values")} for entity in deepcopy(draft["document"]["entities"])]
+        entities[0]["values"]["name"] = "Уточнённое имя"
+        response = client.post(f"/api/resume-imports/drafts/{draft['draft_id']}/revisions", json={
+            "sections": draft["document"]["sections"], "entities": entities,
+        })
+        assert response.is_success, response.text
+        revised = read_draft(client, response.json()["draft_id"])
+        human_review(client, revised, "pass")
+        assert acceptance(client, read_draft(client, revised["draft_id"])).is_success
+    answer = client.post(decision_path, json=adaptation_decision(prepared, "approve"))
+    assert answer.status_code == 409 and answer.json()["code"] == "PLAN_STALE", answer.text
+    assert client.get(operation_path).json()["status"] == "waiting_decision"
+    assert not worker.run_one()
+
+
+@pytest.mark.parametrize("alter_fact", [False, True])
+def test_adaptation_checks_then_accepts_once(db, tmp_path, import_flow, contracts, alter_fact):
+    client, _, worker, replies = import_flow
+    draft, _, request = setup_adaptation(import_flow, contracts[1])
+    prepared = prepare_adaptation(client, request)
+    path = f"/api/operations/{prepared['operation_id']}"
+    assert client.post(path + "/decisions", json=adaptation_decision(prepared, "approve")).is_success
+    document = deepcopy(prepared["stages"][0]["input"]["plan"]["generation_document"])
+    if alter_fact:
+        document["entities"][0]["values"]["name"] = "Чужое имя"
+    replies.append({"document": document, "changes": [], "findings": []})
+    assert worker.run_one()
+    finished = client.get(path).json()
+    review_path = f"/api/adaptations/{prepared['operation_id']}/review"
+    report = client.get(review_path).json()
+    assert finished["status"] == "waiting_decision"
+    assert finished["acceptance"] is None
+    decision = adaptation_decision(finished, "accept")
+    blocked = client.post(path + "/decisions", json=decision)
+    assert blocked.status_code == 409, blocked.text
+    if alter_fact:
+        assert blocked.json()["code"] == "ADAPTATION_REVIEW_BLOCKED"
+        assert any(finding["rule_id"] == "EV-002" for finding in report["body"]["findings"])
+        return
+    assert blocked.json()["code"] == "ADAPTATION_REVIEW_REQUIRED"
+    human = client.post(review_path, json={"result_id": report["result_id"], "expected_revision": finished["revision"],
+                                          "status": "pass", "reason": "Проверены исходные сведения и формулировки"})
+    assert human.is_success, human.text
+    for _ in range(2):
+        accepted = client.post(path + "/decisions", json=decision)
+        assert accepted.is_success, accepted.text
+    services = build_services(db, tmp_path)
+    assert services.deliver_acceptance_events.execute() == 1
+    persisted = client.get(path).json()["acceptance"]["version_id"]
+    version = client.get(f"/api/versions/{persisted}").json()
+    assert version["parent_version_id"] == draft["draft_id"]
+    assert version["body"]["entities"] == document["entities"]
+    assert services.deliver_acceptance_events.execute() == 0
+
+
+def accept_adaptation(client, operation, note="Проверены исходные факты"):
+    path = f"/api/adaptations/{operation['operation_id']}/review"
+    report = client.get(path).json()
+    assert report["body"]["status"] in {"pass", "weak"}, report
+    human = client.post(path, json={"result_id": report["result_id"], "expected_revision": operation["revision"],
+                                   "status": "pass", "reason": note})
+    assert human.is_success, human.text
+    result = client.post(f"/api/operations/{operation['operation_id']}/decisions", json=adaptation_decision(operation, "accept"))
+    assert result.is_success, result.text
+    return report
+
+
+@pytest.mark.parametrize("profession_index,engine,mode,policy,profile", [
+    (0, "provider", "niche", None, "techie"), (0, "codex", "point", "overreach", "monster"),
+    (1, "provider", "point", "augment", "balance"), (1, "codex", "point", "honest", "techie"),
+])
+def test_adaptation_modes_accept_it_and_teaching_with_both_adapters(
+    db, tmp_path, import_flow, contracts, monkeypatch, profession_index, engine, mode, policy, profile,
+):
+    original_client, _, worker, replies = import_flow
+    has_it = profession_index == 0
+    contract = deepcopy(contracts[profession_index])
+    if mode == "niche":
+        next(item for item in contract[1]["entities"] if item["type"] == "project")["values"]["technologies"].append("gRPC")
+    draft, _, request = setup_adaptation(import_flow, contract, policy)
+    terms = "Python, Kafka" if has_it else "Проверку данных, Kafka"
+    requirement = "Python\ngRPC\nGraphQL" if has_it else "Проверка данных\nKafka"
+    row = vacancy_record("clickhouse", "sample/11", "11", "Пробная должность", None, None,
+                         {"key_skills": terms, "requirements": requirement}, extraction={"prompt_id": 1})
+    monkeypatch.setattr(ClickHouseVacancyReader, "sample", lambda self, *args, **kwargs: ([row], 1))
+    posted = original_client.post("/api/demand/workspaces/sample", json={
+        "source": "niche" if mode == "niche" else "id", "value": "" if mode == "niche" else "11", "min_df": 1,
+    })
+    assert posted.is_success, posted.text
+    workspace = posted.json()
+    frozen = original_client.post(f"/api/demand/workspaces/{workspace['workspace_id']}/snapshot", json={"revision": 1})
+    assert frozen.is_success, frozen.text
+    request.update(demand_snapshot_id=frozen.json()["snapshot_id"], policy=policy, profile=profile)
+
+    client = original_client
+    services = build_services(db, tmp_path / "files")
+    if engine == "codex":
+        token_path = tmp_path / "runner.token"
+        token_path.write_text(TOKEN)
+        token_path.chmod(0o600)
+        client = TestClient(create_app(services, readiness=lambda: None, storage_status=lambda: {},
+                                       runner_token_file=token_path))
+        request["connection_id"] = save(client, "Codex для проверки", "codex-fixture")["connection_id"]
+        worker_id = new_id()
+        runner = TestRunnerTransport(client, worker_id)
+        runner.request("PUT", "/presence", {"state": "ready", "models": ["codex-fixture"]})
+
+    pending = prepare_adaptation(client, request)
+    plan = pending["stages"][0]["input"]["plan"]
+    assert plan["profile"] == profile and plan["mode"] == mode and plan["policy"] == policy
+    assert plan["max_skills"] == (20 if profile == "techie" else 30)
+    assert any(item["term"] == "kafka" for item in plan["gap"])
+    assert bool(plan["candidates"]) == (policy == "augment")
+    assert bool(plan["inject"]) == (policy == "overreach")
+    if has_it:
+        assert plan["channel1_skills"][0]["term"] == "python"
+        assert plan["channel1_skills"][0]["evidence_refs"]
+    if mode == "niche":
+        assert [item["term"] for item in plan["channel2_terms"]] == ["grpc"]
+        placement = plan["channel2_terms"][0]
+        assert placement["target_field"] == "technologies" and placement["evidence_refs"]
+        assert {item["term"] for item in plan["gap"]} == {"kafka", "graphql"}
+    if not has_it:
+        assert any(item["lexical_match"]["covered"] and not item["evidence_refs"] for item in plan["gap"])
+
+    path = f"/api/operations/{pending['operation_id']}"
+    started = client.post(path + "/decisions", json=adaptation_decision(pending, "approve"))
+    assert started.is_success, started.text
+    document = deepcopy(plan["generation_document"])
+    findings = [{"rule_id": "CR-006", "status": "pass", "message": "Формулировка отражает исходный опыт."}] if has_it else []
+    payload = {"document": document, "changes": [], "findings": findings}
+    if engine == "codex":
+        lease = runner.claim(worker_id, ("resume_proposal",))
+        assert lease.authority.operation_id == pending["operation_id"]
+        assert json.loads(model_prompt(lease))["input"]["plan"]["profile_guidance"] == plan["profile_guidance"]
+        assert "input.instructions" in model_system_prompt(lease)
+        runner.start(lease.authority)
+        runner.complete(lease.authority, model_result(lease, canonical(payload)))
+    else:
+        replies.append(payload)
+        assert worker.run_one()
+    result = client.get(path).json()
+    report = accept_adaptation(client, result)
+    assert bool(report["body"]["additions"]) == (policy == "overreach")
+    if has_it:
+        assert report["body"]["semantic"][0]["verification"] == "unreviewed"
+    assert services.deliver_acceptance_events.execute() == 1
+    version_id = client.get(path).json()["acceptance"]["version_id"]
+    version = client.get(f"/api/versions/{version_id}").json()
+    assert version["parent_version_id"] == draft["draft_id"]
+    assert set(version["body"]["sections"]) == set(draft["document"]["sections"])
+    original = {item["id"]: item for item in draft["document"]["entities"]}
+    assert all(item == original[item["id"]] for item in version["body"]["entities"] if item["id"] in original)
+
+
+@pytest.mark.parametrize("method,modify_neighbor", [("manual", False), ("agent", False), ("agent", True)])
+def test_adaptation_refinement_isolated_and_regeneration_explicit(db, tmp_path, import_flow, contracts, method, modify_neighbor):
+    client, _, worker, replies = import_flow
+    _, _, request = setup_adaptation(import_flow, contracts[1])
+    pending = prepare_adaptation(client, request)
+    path = f"/api/operations/{pending['operation_id']}"
+    assert client.post(path + "/decisions", json=adaptation_decision(pending, "approve")).is_success
+    document = pending["stages"][0]["input"]["plan"]["generation_document"]
+    replies.append({"document": document, "changes": [], "findings": []})
+    assert worker.run_one()
+    result = client.get(path).json()
+    accept_adaptation(client, result)
+    services = build_services(db, tmp_path)
+    assert services.deliver_acceptance_events.execute() == 1
+    result = client.get(path).json()
+    outcome = next(item for item in document["entities"] if item["type"] == "outcome")
+    leaf_path = f"/api/adaptations/{pending['operation_id']}"
+    request = {"entity_id": outcome["id"], "field": "text", "method": method, "expected_revision": result["revision"],
+               "reason": "Уточнить формулировку учебного результата"}
+    replacement = "Подготовлены упражнения по проверке данных."
+    if method == "manual":
+        request["value"] = replacement
+    response = client.post(leaf_path + "/refinements", json=request)
+    assert response.is_success, response.text
+    branch = response.json()
+    branch_path = f"/api/operations/{branch['operation_id']}"
+    revised = deepcopy(branch["stages"][0]["input"]["plan"]["generation_document"])
+    next(item for item in revised["entities"] if item["id"] == outcome["id"])["values"]["text"] = replacement
+    if method == "agent":
+        assert not worker.run_one()
+        approved = client.post(branch_path + "/decisions", json=adaptation_decision(branch, "approve"))
+        assert approved.is_success, approved.text
+        if modify_neighbor:
+            revised["entities"][0]["values"]["name"] = "Соседнее поле"
+        replies.append({"document": revised, "changes": [], "findings": []})
+        assert worker.run_one()
+    branch = client.get(branch_path).json()
+    assert branch["stages"][0]["result"]["payload"]["document"] == revised
+    if modify_neighbor:
+        blocked = client.post(branch_path + "/decisions", json=adaptation_decision(branch, "accept"))
+        assert blocked.json()["code"] == "ADAPTATION_REVIEW_BLOCKED", blocked.text
+    else:
+        report = accept_adaptation(client, branch)
+        assert [(change["entity_id"], change["field"]) for change in report["body"]["changes"]] == [(outcome["id"], "text")]
+        assert report["body"]["changes"][0]["origin"] == ("manual" if method == "manual" else "executor")
+        assert services.deliver_acceptance_events.execute() == 1
+        version_id = client.get(branch_path).json()["acceptance"]["version_id"]
+        accepted = client.get(f"/api/versions/{version_id}").json()
+        assert accepted["parent_version_id"] == result["acceptance"]["version_id"]
+        assert accepted["body"]["entities"] == revised["entities"]
+    assert client.get(path).json()["acceptance"] == result["acceptance"]
+    response = client.post(leaf_path + "/regenerations", json={"expected_revision": result["revision"], "reason": "Новый полный план"})
+    assert response.is_success, response.text
+    new = response.json()
+    assert new["operation_id"] not in {pending["operation_id"], branch["operation_id"]}
+    assert "refinement" not in new["stages"][0]["input"]["plan"]
+    assert not worker.run_one()
+
+
+def test_adaptation_augment_uses_answer_only_after_new_source_is_accepted(import_flow, contracts):
+    client, _, worker, _ = import_flow
+    draft, _, request = setup_adaptation(import_flow, contracts[1], "augment")
+    prepared = prepare_adaptation(client, request)
+    plan = prepared["stages"][0]["input"]["plan"]
+    assert any(item["term"] == "kafka" for item in plan["candidates"])
+    assert "Kafka" not in canonical(plan["generation_document"])
+    entities = [{key: item[key] for key in ("id", "type", "values")} for item in deepcopy(draft["document"]["entities"])]
+    outcome = next(item for item in entities if item["type"] == "outcome")
+    outcome["values"]["text"] += " Использовал Kafka на занятиях."
+    revision = client.post(f"/api/resume-imports/drafts/{draft['draft_id']}/revisions", json={
+        "sections": draft["document"]["sections"], "entities": entities,
+        "candidate_confirmation": "На занятиях использовал Kafka для демонстрации обработки событий.",
+    })
+    assert revision.is_success, revision.text
+    revised = read_draft(client, revision.json()["draft_id"])
+    request["source_version_id"] = revised["draft_id"]
+    blocked = client.post("/api/adaptations/plans", json=request)
+    assert blocked.json()["code"] == "SOURCE_REVIEW_BLOCKED", blocked.text
+    human_review(client, revised, "pass")
+    assert acceptance(client, read_draft(client, revised["draft_id"])).is_success
+    updated = prepare_adaptation(client, request)["stages"][0]["input"]["plan"]
+    supported = next(item for item in updated["channel2_terms"] if item["term"] == "kafka")
+    assert supported["enrichment_kind"] == "confirmed" and supported["target_entity_id"] == outcome["id"]
+    assert supported["candidate_refs"][0]["source_refs"]
+    assert not any(item["term"] == "kafka" for item in updated["candidates"])
+    assert not worker.run_one()
+
+
+@pytest.mark.parametrize("misplaced", [False, True])
+def test_adaptation_overreach_applies_only_to_planned_placement(import_flow, contracts, misplaced):
+    client, _, worker, replies = import_flow
+    _, _, request = setup_adaptation(import_flow, contracts[1], "overreach")
+    pending = prepare_adaptation(client, request)
+    path = f"/api/operations/{pending['operation_id']}"
+    assert client.post(path + "/decisions", json=adaptation_decision(pending, "approve")).is_success
+    plan = pending["stages"][0]["input"]["plan"]
+    item = next(item for item in plan["inject"] if item["term"] == "kafka")
+    document = deepcopy(plan["generation_document"])
+    if misplaced:
+        target = next(entry for entry in document["entities"] if entry["type"] == "outcome" and entry["id"] != item["target_entity_id"])
+        field = "text"
+    else:
+        target = next(entry for entry in document["entities"] if entry["id"] == item["target_entity_id"])
+        field = item["target_field"]
+    target["values"][field] = target["values"].get(field, "") + " Kafka."
+    replies.append({"document": document, "changes": [], "findings": []})
+    assert worker.run_one()
+    report = client.get(f"/api/adaptations/{pending['operation_id']}/review").json()["body"]
+    if misplaced:
+        assert report["status"] == "fail" and report["additions"] == []
+        assert any(item["rule_id"] == "EV-003" for item in report["findings"])
+    else:
+        assert report["status"] in {"pass", "weak"}
+        assert report["additions"] == [{"term": "kafka", "entity_id": target["id"], "field": field,
+                                       "kind": "overreach", "source_field": "description"}]
+
+
+def test_adaptation_cancelled_attempt_rejects_late_generation_and_acceptance(db, import_flow, contracts):
+    client, _, _, _ = import_flow
+    _, _, request = setup_adaptation(import_flow, contracts[1])
+    pending = prepare_adaptation(client, request)
+    path = f"/api/operations/{pending['operation_id']}"
+    assert client.post(path + "/decisions", json=adaptation_decision(pending, "approve")).is_success
+    queue = PostgresStageQueue(db, adapter_type=PROVIDER)
+    lease = queue.claim("cancel-test", ("resume_proposal",))
+    queue.start(lease.authority)
+    assert client.post(path + "/cancel", json=AUDIT).is_success
+    document = pending["stages"][0]["input"]["plan"]["generation_document"]
+    with pytest.raises(ApplicationError) as error:
+        queue.complete(lease.authority, model_result(lease, canonical({"document": document, "changes": [], "findings": []})))
+    assert error.value.code == "OPERATION_CANCELLED"
+    queue.acknowledge_cancel(lease.authority)
+    response = client.post(path + "/decisions", json=adaptation_decision(pending, "accept"))
+    assert response.json()["code"] == "OPERATION_CANCELLED", response.text
+    cancelled = client.get(path).json()
+    assert cancelled["status"] == "cancelled" and cancelled["acceptance"] is None

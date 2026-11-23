@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from foundary.common import ApplicationError, Audit, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
+from foundary.resumes.application.adaptation_inputs import OPERATION_KIND as ADAPTATION_OPERATION
 from foundary.resumes.application.read import ReadVersionInput
 from foundary.resumes.application.sources import RESUME_SOURCE_KINDS
 from foundary.resumes.domain.intake import IMPORT_OPERATIONS
@@ -27,6 +28,7 @@ from foundary.settings.application.workspaces import (
 from foundary.settings.domain.design_proposal import OPERATION_KIND as DESIGN_OPERATION
 from foundary.runs.application.connections import SaveConnection
 from foundary.runtime.design_api import design_routes
+from foundary.runtime.adaptation_api import adaptation_routes
 from foundary.runtime.demand_api import demand_routes
 from foundary.runtime.resume_api import resume_routes
 from foundary.runtime.runner_api import runner_routes
@@ -196,6 +198,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
     app.include_router(design_routes(services))
     app.include_router(resume_routes(services.resume_import))
     app.include_router(demand_routes(services))
+    app.include_router(adaptation_routes(services))
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
@@ -320,6 +323,8 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
 
     @app.post("/api/runs/snapshots", status_code=201)
     def snapshot(body: SnapshotBody):
+        if body.body.get("operation_kind") == ADAPTATION_OPERATION:
+            raise ApplicationError("OPERATION_INPUT_INVALID", "Подготовьте план в рабочей области адаптации.")
         value = SaveSnapshotInput(str(body.snapshot_id), str(body.operation_id), canonical(body.body),
                                   body.actor, body.reason, optional_id(body.connection_id),
                                   optional_id(body.demand_snapshot_id))
@@ -342,6 +347,11 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
 
     @app.post("/api/operations", status_code=201)
     def prepare_operation(body: OperationBody):
+        legacy_generation = body.operation_type == "adaptation" and any(
+            stage.kind == "resume_proposal" or stage.review == "resume" for stage in body.stages
+        )
+        if body.operation_type == ADAPTATION_OPERATION or legacy_generation:
+            raise ApplicationError("OPERATION_INPUT_INVALID", "Подготовьте план в рабочей области адаптации.")
         if body.operation_type == DESIGN_OPERATION:
             raise ApplicationError("OPERATION_INPUT_INVALID", "Начните интервью в сессии разработки направления.")
         if body.operation_type in IMPORT_OPERATIONS:

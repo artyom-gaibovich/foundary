@@ -40,6 +40,7 @@ const statuses: Record<string, string> = {
 };
 const types: Record<string, string> = {
   adaptation: 'Адаптация резюме', resume_parse: 'Разбор резюме', resume_proposal: 'Черновик резюме',
+  reviewed_resume_adaptation: 'Адаптация резюме',
   profession_proposal: 'Подготовка направления', profession_design: 'Интервью направления', semantic_review: 'Смысловая проверка',
   cover_letter: 'Сопроводительное письмо', rejection_analysis: 'Анализ отказа',
 };
@@ -160,8 +161,9 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const activeStage = operation.stages.find(stage => !['succeeded', 'cancelled'].includes(stage.status));
+  const adaptation = operation.operation_type === 'reviewed_resume_adaptation';
   const actions = actionsOrdered.filter(action => operation.actions.includes(action) &&
-    (!operation.design_session_id || action !== 'accept' && action !== 'approve'));
+    (!(operation.design_session_id || adaptation) || action !== 'accept' && action !== 'approve'));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -205,6 +207,7 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
     {operation.status === 'waiting_decision' && activeStage?.result &&
       <SavedData title="Посмотреть результат перед решением" value={activeStage.result} />}
     {operation.design_session_id && <p><a href={`/profession-design?session=${operation.design_session_id}`}>Открыть разговор в сессии разработки</a></p>}
+    {adaptation && <p><a href={`/adaptation?operation=${operation.operation_id}`}>Открыть план и сравнение</a></p>}
     {actions.length > 0 && <div className="operation-actions">
       {actions.map(action => <button key={action} type="button" disabled={stale || submitting}
         className={action === 'cancel' ? 'operation-danger' : 'operation-primary'}

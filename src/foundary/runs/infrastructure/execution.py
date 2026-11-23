@@ -4,6 +4,7 @@ import json
 from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, Audit, canonical, checksum, new_id
+from foundary.resumes.domain.adaptation_plan import OPERATION_KIND as ADAPTATION_OPERATION
 from foundary.resumes.domain.intake import IMPORT_OPERATIONS
 from foundary.runs.domain.model_result import validate_payload
 from foundary.runs.domain.execution import (
@@ -113,10 +114,11 @@ class PostgresOperationPreparationReader:
 
 
 class PostgresOperationCommands:
-    def __init__(self, db, *, accept_design=None, source_admission=None):
+    def __init__(self, db, *, accept_design=None, source_admission=None, check_adaptation=None):
         self.db = db
         self.accept_design = accept_design
         self.source_admission = source_admission
+        self.check_adaptation = check_adaptation
 
     def prepare(self, value):
         with self.db.connection(write=True) as conn:
@@ -198,6 +200,10 @@ class PostgresOperationCommands:
             expected = "accept" if result and stage["review"] in {"resume", "report"} else "approve"
             if decision.action not in {expected, "reject"}:
                 raise ApplicationError("DECISION_INVALID", "Решение не соответствует ожидаемому действию.")
+            if op["operation_type"] == ADAPTATION_OPERATION:
+                if self.check_adaptation is None:
+                    state_conflict()
+                self.check_adaptation(conn, op, stage, context, result, decision)
             inserted = conn.execute("""
                 INSERT INTO run_decisions(decision_id,operation_id,stage_id,request_hash,body)
                 VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING decision_id
@@ -242,15 +248,16 @@ class PostgresOperationCommands:
 
 class PostgresStageQueue:
     def __init__(self, db, *, lease=LEASE, stage_timeout=STAGE_TIMEOUT, adapter_type=None,
-                 store_design_result=None, store_resume_result=None):
+                 store_design_result=None, store_resume_result=None, store_adaptation_result=None):
         self.db = db
         self.adapter_type = adapter_type
         self.store_design_result = store_design_result
         self.store_resume_result = store_resume_result
+        self.store_adaptation_result = store_adaptation_result
         self.lease = lease
         self.stage_timeout = stage_timeout
 
-    def claim(self, worker_id, supported_kinds, models=None):
+    def claim(self, worker_id, supported_kinds, models=None, *, operation_id=None):
         if not worker_id.strip() or len(worker_id) > 180:
             raise ApplicationError("OPERATION_INPUT_INVALID", "Укажите идентификатор исполнителя.")
         with self.db.connection(write=True) as conn:
@@ -261,8 +268,10 @@ class PostgresStageQueue:
                     AND CASE WHEN %s::text IS NULL THEN NOT c.managed_executor
                         ELSE c.managed_executor AND c.body#>>'{executor,adapter_type}'=%s END
                     AND (%s::text[] IS NULL OR c.body#>>'{executor,model}'=ANY(%s::text[]))
+                    AND (%s::uuid IS NULL OR o.operation_id=%s::uuid)
                 ORDER BY s.available_at,o.created_at,o.operation_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED
-                """, (list(supported_kinds), self.adapter_type, self.adapter_type, models, models)).fetchone()
+                """, (list(supported_kinds), self.adapter_type, self.adapter_type, models, models,
+                      operation_id, operation_id)).fetchone()
             if op is None:
                 return None
             now = database_time(conn)
@@ -363,13 +372,14 @@ class PostgresStageQueue:
             result = validate_result(stage["kind"], result_json)
             interview = op["operation_type"] == OPERATION_KIND
             resume_import = op["operation_type"] in IMPORT_OPERATIONS
-            if self.adapter_type or interview or resume_import:
+            adaptation = op["operation_type"] == ADAPTATION_OPERATION
+            if self.adapter_type or interview or resume_import or adaptation:
                 validate_payload(stage["kind"], result["payload"], interview=interview)
             output = checksum(result)
             if attempt["status"] == "succeeded":
                 assert_result_hash(attempt["output_checksum"], output)
                 return authority.attempt_id
-            if stage["review"] == "resume":
+            if stage["review"] == "resume" and not adaptation:
                 validate_resume_proposal(result, snapshot(conn, op["snapshot_id"])["body"])
             # Проверяем срок ещё раз после нормализации ответа в той же блокировке операции.
             self._live(op, stage, attempt, database_time(conn))
@@ -385,6 +395,12 @@ class PostgresStageQueue:
                     state_conflict()
                 context = snapshot(conn, op["snapshot_id"])["body"]
                 self.store_resume_result(conn, authority.operation_id, authority.attempt_id, context, result["payload"])
+            if adaptation:
+                if self.store_adaptation_result is None:
+                    state_conflict()
+                self.store_adaptation_result(conn, authority.operation_id, snapshot(conn, op["snapshot_id"]),
+                                             stage, authority.attempt_id, result["payload"], authority.worker_id)
+                self._live(op, stage, attempt, database_time(conn))
             conn.execute("UPDATE run_attempts SET finished_at=%s,output_checksum=%s WHERE attempt_id=%s",
                          (now, output, authority.attempt_id))
             conn.execute("UPDATE run_stages SET result_id=%s WHERE stage_id=%s",

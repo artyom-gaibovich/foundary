@@ -52,6 +52,7 @@ class RevisionBody(BaseModel):
     sections: dict
     entities: list[dict] = Field(max_length=5000)
     clarified_questions: list[str] = Field(default_factory=list, max_length=100)
+    candidate_confirmation: str | None = Field(default=None, min_length=1, max_length=2000)
 
 
 class ReviewBody(BaseModel):
@@ -146,7 +147,8 @@ def resume_routes(services):
     @routes.post("/drafts/{draft_id}/revisions", status_code=201)
     async def revise(draft_id: UUID, request: Request):
         body = await read_upload(request, RevisionBody, 2 * 1024 * 1024 + 8192)
-        value = ReviseResumeInput(str(draft_id), body.sections, tuple(body.entities), tuple(body.clarified_questions))
+        value = ReviseResumeInput(str(draft_id), body.sections, tuple(body.entities), tuple(body.clarified_questions),
+                                  body.candidate_confirmation)
         revision = await run_in_threadpool(services.revise.execute, value)
         return {"draft_id": revision}
 

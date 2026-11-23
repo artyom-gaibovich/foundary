@@ -110,7 +110,8 @@ export function DemandPage() {
       <div><h1>{snapshotId ? 'Снимок спроса' : 'Вакансии и выборки'}</h1>
         <p>{snapshotId ? 'Состав, требования и отбор ключевых слов на момент фиксации.' : 'Проверьте требования вакансий и зафиксируйте спрос для адаптации.'}</p>
       </div>
-      {snapshot && <a href={'?workspace=' + snapshot.workspace_id}>К рабочей выборке</a>}
+      {snapshot && <><a href={'?workspace=' + snapshot.workspace_id}>К рабочей выборке</a>
+        <a href={'/adaptation?demand=' + snapshot.snapshot_id}>К плану адаптации</a></>}
     </header>
     {!snapshotId && <DemandFilters form={form} update={update} loading={busy} submit={submit} />}
     {busy && <p className="notice" role="status">Загружаем данные…</p>}

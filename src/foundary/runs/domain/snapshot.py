@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 from foundary.common import ApplicationError, Audit, canonical, checksum, require_uuid
+from foundary.resumes.domain.adaptation_plan import OPERATION_KIND as ADAPTATION_OPERATION
 from foundary.runs.domain.connection import LOCAL_PROVIDER_HOSTS
 
 FORBIDDEN = {"api_key", "apikey", "password", "authorization", "cookie", "cookies", "lease_token", "access_token", "refresh_token", "ciphertext", "master_key", "session_path", "credential"}
@@ -52,6 +53,8 @@ def create_snapshot(snapshot_id, operation_id, body, actor, reason, *, managed_e
     require_uuid(snapshot_id)
     require_uuid(operation_id)
     required = {"format_version", "operation_kind", "generated_at", "source_document", "source_files", "definition", "effective_rules", "profile", "policy", "demand", "executor", "response_schema_version"}
+    if isinstance(body, dict) and body.get("operation_kind") == ADAPTATION_OPERATION:
+        required.add("adaptation")
     if set(body) != required or body["format_version"] != "1.0":
         raise ApplicationError("SNAPSHOT_INVALID", "Нужны полные неизменяемые входы запуска версии 1.0.")
     executor = body["executor"]

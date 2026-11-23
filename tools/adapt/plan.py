@@ -13,90 +13,23 @@
 навыков под кэп). Формулировки (SS-005) — LLM-часть поверх этого плана. Чистый Python 3.
 """
 
-import os
-import re
 from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-LEXICON_PATH = os.path.join(HERE, "lexicon.json")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from foundary.resumes.domain.adaptation_terms import (  # noqa: E402
+    LANG_RE, PROFILES, TOKEN_RE, build_whitelist, canonicalize, cap_for_profile,
+    is_covered, load_skills, load_words, normalize, normalize_lexicon, parse_float, tokenize,
+)
 
-TOKEN_RE = re.compile(r"[a-zа-яё0-9+#/.]+", re.IGNORECASE)
-LANG_RE = re.compile(r"(английск|немецк|француз|китайск|\b[abc][12]\b|родной|продвинут)", re.IGNORECASE)
-
-PROFILES = {"monster", "techie", "balance"}
-
-
-def normalize(text):
-    return (text or "").strip().lower()
-
-
-def tokenize(text):
-    return [t for t in TOKEN_RE.findall(normalize(text)) if t]
+LEXICON_PATH = Path(__file__).resolve().parents[2] / "src/foundary/resumes/domain/adaptation_lexicon.json"
 
 
 def load_lexicon(path=LEXICON_PATH):
-    import json
-    with open(path, encoding="utf-8") as fh:
-        lex = json.load(fh)
-    return (
-        set(normalize(w) for w in lex.get("stopwords", [])),
-        {normalize(k): normalize(v) for k, v in lex.get("synonyms", {}).items()},
-        set(normalize(w) for w in lex.get("whitelist_extra", [])),
-    )
-
-
-def canonicalize(term, synonyms):
-    t = normalize(term)
-    return synonyms.get(t, t)
-
-
-def parse_float(value):
-    try:
-        return float(str(value).replace(",", "."))
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def load_skills(rows, synonyms, stopwords):
-    """Строки спроса skills: skill, df, df_pct. Дедуп по канону (max df_pct)."""
-    best = {}
-    for row in rows:
-        name = normalize(row.get("skill") or row.get("word"))
-        if not name or name in stopwords or LANG_RE.search(name):
-            continue
-        toks = tokenize(name)
-        if toks and all(t in stopwords for t in toks):
-            continue
-        canon = canonicalize(name, synonyms)
-        pct = parse_float(row.get("df_pct"))
-        if canon not in best or pct > best[canon]["df_pct"]:
-            best[canon] = {"term": canon, "df_pct": pct, "raw": name}
-    return sorted(best.values(), key=lambda r: r["df_pct"], reverse=True)
-
-
-def load_words(rows, synonyms, stopwords, whitelist):
-    """Строки спроса requirements/responsibilities/nice_to_have. Только термины из whitelist."""
-    best = {}
-    for row in rows:
-        word = normalize(row.get("word") or row.get("skill"))
-        if not word or word in stopwords:
-            continue
-        canon = canonicalize(word, synonyms)
-        if canon not in whitelist and word not in whitelist:
-            continue
-        pct = parse_float(row.get("df_pct"))
-        if canon not in best or pct > best[canon]["df_pct"]:
-            best[canon] = {"term": canon, "df_pct": pct, "raw": word}
-    return sorted(best.values(), key=lambda r: r["df_pct"], reverse=True)
-
-
-def build_whitelist(skills, whitelist_extra):
-    """Whitelist токенов канала 2 = токены всех имён навыков ∪ доменный словарь."""
-    tokens = set(whitelist_extra)
-    for s in skills:
-        tokens.update(tokenize(s["term"]))
-        tokens.update(tokenize(s["raw"]))
-    return tokens
+    with open(path, encoding="utf-8") as source:
+        return normalize_lexicon(json.load(source))
 
 
 def resume_evidence(resume):
@@ -124,17 +57,6 @@ def resume_evidence(resume):
     return text, set(tokenize(text))
 
 
-def is_covered(term, evidence_text, evidence_tokens):
-    toks = tokenize(term)
-    if not toks:
-        return False
-    if len(toks) == 1:
-        return toks[0] in evidence_tokens
-    if term in evidence_text:
-        return True
-    return all(t in evidence_tokens for t in toks)
-
-
 def split_covered(items, evidence_text, evidence_tokens):
     covered, gap = [], []
     for it in items:
@@ -148,12 +70,6 @@ def weighted_coverage(covered, gap):
     if total <= 0:
         return 0.0
     return round(100.0 * sum(x["df_pct"] for x in covered) / total, 1)
-
-
-def cap_for_profile(profile, cap):
-    if profile == "techie":
-        return min(cap, 20)
-    return cap
 
 
 def build_plan(resume, skills_rows, req_rows, resp_rows, nice_to_have_rows,

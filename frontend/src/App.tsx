@@ -5,6 +5,7 @@ import { ConnectionsPage } from './connections/ConnectionsPage';
 import { ProfessionDesignPage } from './design/ProfessionDesignPage';
 import { ResumeWorkspace } from './resumes/ResumeWorkspace';
 import { DemandPage } from './demand/DemandPage';
+import { AdaptationPage } from './adaptation/AdaptationPage';
 import { type Version } from './resumes/model';
 
 type Definition = { sections: { key: string; label: string }[]; types: Record<string, { fields: { key: string; label: string; type: string }[] }> };
@@ -65,13 +66,14 @@ function ResumeDocument({ version }: { version: Version }) {
   </article>;
 }
 
-type Route = 'resume' | 'demand' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
+type Route = 'resume' | 'demand' | 'adaptation' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
 const routes: Record<Route, { title: string; path: string }> = {
   resume: { title: 'Резюме', path: '/' },
   design: { title: 'Направления', path: '/profession-design' },
   professions: { title: 'Редактор направлений', path: '/settings/professions' },
   rules: { title: 'Правила и профили', path: '/settings/rules' },
   demand: { title: 'Вакансии и выборки', path: '/demand' },
+  adaptation: { title: 'Адаптация резюме', path: '/adaptation' },
   operations: { title: 'Операции', path: '/operations' },
   connections: { title: 'Подключения', path: '/connections' },
 };
@@ -124,5 +126,5 @@ export function App() {
       <ResumeWorkspace versions={versions} versionsLoading={resumes.loading} versionsError={resumes.error}
         revision={revision} refresh={retry} activated={status.value?.backend === 'postgres'} guard={guard}
         renderVersion={version => <ResumeDocument key={version.version_id} version={version} />} />
-      </> : <DemandPage />}</main></div></div></>;
+      </> : route === 'adaptation' ? <AdaptationPage /> : <DemandPage />}</main></div></div></>;
 }

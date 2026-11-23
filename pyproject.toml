@@ -23,7 +23,7 @@ foundary-codex-runner = "foundary.runtime.codex_runner:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"foundary.resumes.domain" = ["grammar.schema.json"]
+"foundary.resumes.domain" = ["grammar.schema.json", "adaptation_lexicon.json"]
 "foundary.settings" = ["profession-design/SKILL.md"]
 "foundary.storage" = ["legacy_catalog.json"]
 

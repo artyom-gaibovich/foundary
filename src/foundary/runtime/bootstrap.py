@@ -16,6 +16,10 @@ from foundary.runs.infrastructure.vault import LocalCredentialVault
 from foundary.runs.infrastructure.worker import StageWorker
 from foundary.runtime.design_services import design_services
 from foundary.runtime.resume_services import ResumeServices, resume_services
+from foundary.runtime.adaptation_services import PostgresAdaptationResults, adaptation_services
+from foundary.resumes.application.adaptation import PrepareAdaptationPlanUseCase
+from foundary.resumes.application.adaptation_refinement import RefineAdaptationUseCase, RegenerateAdaptationUseCase
+from foundary.resumes.infrastructure.adaptation_review import PostgresAdaptationReviews, insert_report
 from foundary.common import ApplicationError
 from foundary.resumes.application.accept import AcceptVersionUseCase
 from foundary.resumes.application.accept_result import AcceptResumeResultUseCase
@@ -69,6 +73,11 @@ def validate_settings(kind, revision_id, definition_id, body):
 @dataclass(frozen=True)
 class Services:
     resume_import: ResumeServices
+    prepare_adaptation_plan: PrepareAdaptationPlanUseCase
+    refine_adaptation: RefineAdaptationUseCase
+    regenerate_adaptation: RegenerateAdaptationUseCase
+    adaptation_results: PostgresAdaptationResults
+    adaptation_reviews: PostgresAdaptationReviews
     accept_version: AcceptVersionUseCase
     read_versions: ReadVersionsUseCase
     save_settings: SaveSettingsUseCase
@@ -117,7 +126,7 @@ def build_provider(db, master_key_path=None):
 def build_provider_worker(db, worker_id):
     _, _, provider = build_provider(db)
     queue = PostgresStageQueue(db, adapter_type=PROVIDER, store_design_result=store_design_result,
-                               store_resume_result=store_resume_result)
+                               store_resume_result=store_resume_result, store_adaptation_result=insert_report)
     return StageWorker(queue, worker_id, dict.fromkeys(SUPPORTED_KINDS, provider))
 
 
@@ -133,12 +142,19 @@ def build_services(db, files_root, *, master_key_path=None):
     run_reader = PostgresRunReader(db)
     freeze = FreezeConnectionUseCase(connections)
     run_design, check_design, approve_design, accept_design = design_services(db, freeze, availability, reader)
-    commands = PostgresOperationCommands(db, accept_design=accept_design, source_admission=require_reviewed_source)
+    prepare_adaptation, refine_adaptation, regenerate_adaptation, adaptation_decisions, adaptation_results = adaptation_services(db, availability)
+    commands = PostgresOperationCommands(db, accept_design=accept_design, source_admission=require_reviewed_source,
+                                         check_adaptation=adaptation_decisions.check)
     version_writer = PostgresVersionWriter(db)
     vacancies = ClickHouseVacancyReader()
     demand = DemandWorkspaces(vacancies, HhVacancyReader(), PostgresDemandStore(db))
     return Services(
         resume_import=resume_services(db, files_root, freeze, availability),
+        prepare_adaptation_plan=prepare_adaptation,
+        refine_adaptation=refine_adaptation,
+        regenerate_adaptation=regenerate_adaptation,
+        adaptation_results=adaptation_results,
+        adaptation_reviews=PostgresAdaptationReviews(db),
         accept_version=AcceptVersionUseCase(settings, version_writer, reader),
         read_versions=ReadVersionsUseCase(reader),
         save_settings=SaveSettingsUseCase(PostgresSettingsWriter(db), validate_settings),
@@ -170,7 +186,8 @@ def build_services(db, files_root, *, master_key_path=None):
         cancel_operation=CancelOperationUseCase(commands),
         retry_operation=RetryOperationUseCase(commands),
         decide_operation=DecideOperationUseCase(commands),
-        stage_queue=PostgresStageQueue(db, store_design_result=store_design_result, store_resume_result=store_resume_result),
+        stage_queue=PostgresStageQueue(db, store_design_result=store_design_result, store_resume_result=store_resume_result,
+                                       store_adaptation_result=insert_report),
         deliver_acceptance_events=DeliverAcceptanceEventsUseCase(
             PostgresAcceptanceOutbox(db), AcceptResumeResultUseCase(settings, version_writer, reader),
         ),
@@ -180,5 +197,5 @@ def build_services(db, files_root, *, master_key_path=None):
         runner_presence=runner_presence,
         runner_writer=PostgresRunnerWriter(db),
         runner_queue=PostgresStageQueue(db, adapter_type=CODEX, store_design_result=store_design_result,
-                                        store_resume_result=store_resume_result),
+                                        store_resume_result=store_resume_result, store_adaptation_result=insert_report),
     )

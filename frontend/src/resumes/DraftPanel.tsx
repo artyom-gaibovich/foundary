@@ -10,6 +10,7 @@ export function DraftPanel({ draft, source, connections, revision, changed, next
 }) {
   const [edit, setEdit] = useState<EditableResume>();
   const [clarified, setClarified] = useState<string[]>([]);
+  const [candidateConfirmation, setCandidateConfirmation] = useState('');
   const [executor, setExecutor] = useState('');
   const [tab, setTab] = useState<'contents' | 'review'>('contents');
   const [confirmed, setConfirmed] = useState('');
@@ -34,6 +35,7 @@ export function DraftPanel({ draft, source, connections, revision, changed, next
     const entities = draft.document.entities.map(({ id, type, values }) => ({ id, type, values }));
     setEdit({ sections: draft.document.sections, entities });
     setClarified([]);
+    setCandidateConfirmation('');
     setError('');
     setTab('contents');
   }
@@ -41,6 +43,7 @@ export function DraftPanel({ draft, source, connections, revision, changed, next
   function cancelEdit() {
     setEdit(undefined);
     setClarified([]);
+    setCandidateConfirmation('');
     setError('');
     onDirty(false);
   }
@@ -61,7 +64,8 @@ export function DraftPanel({ draft, source, connections, revision, changed, next
   function save(event: FormEvent) {
     event.preventDefault();
     if (!edit) return;
-    void act<{ draft_id: string }>('/revisions', { ...edit, clarified_questions: clarified }, result => {
+    void act<{ draft_id: string }>('/revisions', { ...edit, clarified_questions: clarified,
+      candidate_confirmation: candidateConfirmation.trim() || null }, result => {
       onDirty(false);
       next(result.draft_id);
     });
@@ -116,6 +120,10 @@ export function DraftPanel({ draft, source, connections, revision, changed, next
         <ResumeFields definition={draft.definition} graph={edit ?? draft.document}
           change={edit ? graph => { setEdit(graph); onDirty(true); } : undefined}
           sources={draft.document.sources} sourceRefs={sourceRefs} text={extraction?.status === 'extracted' ? extraction.text : undefined} />
+        {edit && <details><summary>Ответ кандидата</summary>
+          <label>Текст подтверждения<textarea className="resume-input" rows={4} maxLength={2000} value={candidateConfirmation}
+            onChange={event => { setCandidateConfirmation(event.target.value); onDirty(true); }} /></label>
+        </details>}
         {edit && <div className="resume-actions resume-save">
           <button className="resume-primary" type="submit" disabled={busy}>{busy ? 'Сохраняем…' : 'Сохранить новую редакцию'}</button>
           <button type="button" disabled={busy} onClick={cancelEdit}>Отменить правки</button>

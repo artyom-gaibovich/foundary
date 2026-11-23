@@ -64,15 +64,20 @@ export const gateLabels: Record<Gate, string> = {
 export const running = (status: string) => ['preparing', 'queued', 'running', 'cancel_requested'].includes(status);
 
 export class ResumeRequestError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly code?: string) { super(message); }
 }
 
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    const detail = error.details?.slice(0, 1).map((item: { path: string; reason: string }) => `${item.path} — ${item.reason}`).join(' ');
-    throw new ResumeRequestError([error.message || 'Не удалось получить данные. Повторите попытку.', detail].filter(Boolean).join(' '), response.status);
+    type Detail = { path?: string; reason?: string; rules?: { source: string; rule: { rule_id: string } }[] };
+    const detail = error.details?.slice(0, 3).map((item: Detail) => {
+      const sources = item.rules?.map(entry => `${entry.rule.rule_id} (${entry.source})`).join(', ');
+      return [item.path, item.reason, sources].filter(Boolean).join(' · ');
+    }).join(' ');
+    throw new ResumeRequestError([error.message || 'Не удалось получить данные. Повторите попытку.', detail].filter(Boolean).join(' '),
+      response.status, error.code);
   }
   return response.json();
 }

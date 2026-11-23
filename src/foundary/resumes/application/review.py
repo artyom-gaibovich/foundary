@@ -57,6 +57,7 @@ class ReviseResumeInput:
     sections: dict
     entities: tuple[dict, ...]
     clarified_questions: tuple[str, ...] = ()
+    candidate_confirmation: str | None = None
 
 
 class ReviseResumeUseCase:
@@ -65,7 +66,10 @@ class ReviseResumeUseCase:
 
     def execute(self, value: ReviseResumeInput) -> str:
         draft = self.reader.draft(value.draft_id)
-        document = revise_resume(draft["document"], draft["definition"], value.sections, value.entities)
+        confirmation = value.candidate_confirmation
+        if confirmation is not None and (not confirmation.strip() or len(confirmation) > 2000 or "\x00" in confirmation):
+            raise ApplicationError("CONFIRMATION_INVALID", "Укажите ответ кандидата длиной до 2000 символов.")
+        document = revise_resume(draft["document"], draft["definition"], value.sections, value.entities, confirmation)
         if not set(value.clarified_questions) <= set(draft["questions"]):
             raise ApplicationError("SOURCE_QUESTIONS_INVALID", "Выберите вопросы из текущего черновика.")
         questions = tuple(question for question in draft["questions"] if question not in value.clarified_questions)
