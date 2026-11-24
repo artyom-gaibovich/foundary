@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 from foundary.common import ApplicationError
 from foundary.employer.domain.publication import target_id
+from foundary.runtime_logging import provider_call
 
 SITE = "https://hh.ru"
 RESUMES = SITE + "/applicant/resumes"
@@ -60,24 +61,31 @@ class HhBrowser:
                 resources.callback(quiet_close, browser.close)
                 context = browser.new_context(storage_state=str(self.session_file), locale="ru-RU")
                 page = context.new_page()
-                response = page.goto(RESUMES, wait_until="domcontentloaded", timeout=TIMEOUT)
-                cookies = {cookie["name"]: cookie["value"] for cookie in context.cookies(SITE)}
-                location = urlsplit(page.url)
-                if cookies.get("hhrole") != "applicant" or not cookies.get("_xsrf") or location.path == "/account/login":
-                    raise no_session()
-                if not response or not response.ok or location.netloc != "hh.ru" or location.path != "/applicant/resumes":
-                    raise unavailable()
-                if target is not None:
-                    target = target_id(target)
-                    links = page.locator("a[href]").evaluate_all("(links) => links.map(link => link.href)")
-                    if not any(resume_link(href, target) for href in links):
-                        raise ApplicationError("HH_TARGET_UNAVAILABLE", "Резюме не найдено среди ваших резюме hh.", 404)
+                cookies = self._check_session(context, page, target)
             except ApplicationError:
                 raise
             except Exception:
                 # Ответы и исключения браузера могут содержать сведения сессии.
                 raise unavailable() from None
             yield BrowserPublication(context, cookies["_xsrf"])
+
+    @staticmethod
+    def _check_session(context, page, target):
+        with provider_call("hh") as exchange:
+            response = page.goto(RESUMES, wait_until="domcontentloaded", timeout=TIMEOUT)
+            exchange.status = response.status if response else None
+            cookies = {cookie["name"]: cookie["value"] for cookie in context.cookies(SITE)}
+            location = urlsplit(page.url)
+            if cookies.get("hhrole") != "applicant" or not cookies.get("_xsrf") or location.path == "/account/login":
+                raise no_session()
+            if not response or not response.ok or location.netloc != "hh.ru" or location.path != "/applicant/resumes":
+                raise unavailable()
+            if target is not None:
+                target = target_id(target)
+                links = page.locator("a[href]").evaluate_all("(links) => links.map(link => link.href)")
+                if not any(resume_link(href, target) for href in links):
+                    raise ApplicationError("HH_TARGET_UNAVAILABLE", "Резюме не найдено среди ваших резюме hh.", 404)
+            return cookies
 
 
 class BrowserPublication:
@@ -105,12 +113,19 @@ class BrowserPublication:
         return {"status": "succeeded", "steps": steps, "state": state, "code": "HH_CONFIRMED"}
 
     def _edit(self, target, field, payload):
+        with provider_call("hh") as exchange:
+            status, state = self._edit_resume(target, field, payload, exchange)
+            exchange.error_code = {"rejected": "HH_REJECTED", "unknown": "HH_RESPONSE_UNKNOWN"}.get(status)
+            return status, state
+
+    def _edit_resume(self, target, field, payload, exchange):
         path = f"/applicant/resume/edit?resume={target_id(target)}&hhtmSource=resume_partial_edit"
         headers = {"x-xsrftoken": self.csrf, "x-requested-with": "XMLHttpRequest", "accept": "application/json",
                    "origin": SITE, "referer": f"{SITE}/resume/{target}"}
         try:
             response = self.context.request.post(SITE + path, data=payload, headers=headers, timeout=TIMEOUT,
                                                  max_redirects=0, max_retries=0)
+            exchange.status = response.status
             if response.status in {400, 401, 403, 404, 422}:
                 return "rejected", {}
             if response.status != 200:

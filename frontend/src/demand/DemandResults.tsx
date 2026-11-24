@@ -1,11 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { fieldLabels, type Demand, type Field, type Vacancy } from './model';
-
-const qualityLabels = {
-  complete: 'Все поля извлечения заполнены', partial: 'Частичное извлечение',
-  missing: 'Нет извлечения', unstructured: 'Неструктурированное описание',
-};
-const date = (value: string) => new Date(value).toLocaleString('ru-RU');
+import { Feedback } from '../ui/controls';
+import { fieldLabels, type Demand, type Field } from './model';
+import { VacancyTable } from './VacancyTable';
 
 function Expand({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -14,26 +10,13 @@ function Expand({ label, children }: { label: string; children: ReactNode }) {
   </details>;
 }
 
-function VacancyDetails({ vacancy }: { vacancy: Vacancy }) {
-  const fields = Object.keys(fieldLabels) as Field[];
-  const extraction = vacancy.extraction;
-  return <Expand label="Поля и происхождение">
-    {vacancy.updated_at && <p className="muted">Карточка обновлена {date(vacancy.updated_at)}</p>}
-    {extraction && <p className="muted">Извлечение {extraction.id} · промпт {extraction.prompt_id}
-      {extraction.prompt_name && ' · ' + extraction.prompt_name}{extraction.model && ' · ' + extraction.model}
-      {' · ' + date(extraction.updated_at)}{extraction.human_verdict && ' · ревью: ' + extraction.human_verdict}</p>}
-    <dl>{fields.map(field => <div key={field}><dt>{fieldLabels[field]}</dt>
-      <dd className="preformatted">{vacancy.available_fields.includes(field) ? vacancy.fields[field] : 'Поле отсутствует'}</dd></div>)}</dl>
-  </Expand>;
-}
-
-export function DemandResults({ data, disabled, exclude, select }: {
-  data: Demand; disabled: boolean; exclude?: (key: string, included: boolean) => void;
+export function DemandResults({ data, busy, disabled, changeParticipation, select, participationNotice }: {
+  data: Demand; busy: boolean; disabled: boolean; participationNotice: string;
+  changeParticipation?: (keys: string[], included: boolean) => void;
   select?: (term: string, selected: boolean) => void;
 }) {
   const [query, setQuery] = useState('');
   const [shown, setShown] = useState(40);
-  const [shownVacancies, setShownVacancies] = useState(30);
   const terms = data.terms.filter(item => item.term.includes(query.trim().toLowerCase()));
   const point = data.mode === 'point';
   const names = new Map(data.vacancies.map(vacancy => {
@@ -41,33 +24,25 @@ export function DemandResults({ data, disabled, exclude, select }: {
     return [vacancy.key, vacancy.vacancy_id ? title + ' · hh-id ' + vacancy.vacancy_id : title];
   }));
   const excluded = new Set(data.excluded_vacancies);
-  const extracted = data.vacancies.filter(vacancy => !excluded.has(vacancy.key) && vacancy.extraction).length;
+  const extracted = data.vacancies.filter(vacancy => vacancy.extraction).length;
+  const inCalculation = data.vacancies.filter(vacancy => !excluded.has(vacancy.key) && vacancy.extraction).length;
+  const unknownDates = data.vacancies.filter(vacancy => !vacancy.published_at).length;
+  const limit = data.input.filters.limit;
 
   return <div className="demand-results">
     <section aria-labelledby="demand-sample-title">
       <h2 id="demand-sample-title">{point ? 'Вакансия' : 'Состав выборки'}</h2>
-      {!point && <p className="muted">Найдено {data.matched_count} · в выборке {data.vacancies.length} · в расчёте {data.included_count} · с извлечениями {extracted}
-        {data.matched_count > data.input.filters.limit && <><br />В выборку вошли последние записи по внутреннему идентификатору. Уточните фильтры или увеличьте предел.</>}</p>}
-      {data.vacancies.length ? <ul className="demand-list">
-        {data.vacancies.slice(0, shownVacancies).map(vacancy => {
-          const included = !excluded.has(vacancy.key);
-          return <li key={vacancy.key} className="demand-vacancy">
-            <div>
-              <h3>{vacancy.title ?? (vacancy.source === 'text' ? 'Вставленный текст' : 'Вакансия без названия')}</h3>
-              <p className="muted">{vacancy.employer && vacancy.employer + ' · '}
-                {vacancy.source === 'clickhouse' ? 'ClickHouse' : vacancy.source === 'url' ? 'URL hh.ru' : 'Ручной ввод'}
-                {vacancy.vacancy_id && ' · hh-id ' + vacancy.vacancy_id}</p>
-            </div>
-            <span className={vacancy.quality === 'complete' ? '' : 'muted'}>{qualityLabels[vacancy.quality]}</span>
-            {!point && exclude && <label className="demand-include">
-              <input type="checkbox" checked={included} disabled={disabled} onChange={event => exclude(vacancy.key, event.target.checked)}
-                aria-label={'Включить вакансию ' + (vacancy.vacancy_id ?? vacancy.key)} />В расчёте
-            </label>}
-            <VacancyDetails vacancy={vacancy} />
-          </li>;
-        })}
-      </ul> : <p className="notice" role="status">По заданным фильтрам вакансий нет. Измените запрос или условия опыта.</p>}
-      {shownVacancies < data.vacancies.length && <button type="button" onClick={() => setShownVacancies(value => value + 30)}>Показать ещё вакансии</button>}
+      {data.selection && <p className="muted">Настройки «{data.selection.name}» · редакция {data.selection.revision}</p>}
+      {!point && <div className="demand-coverage muted">
+        <p>Найдено {data.matched_count} · в выборке {data.vacancies.length} · в расчёте {data.included_count}</p>
+        {data.vacancies.length > 0 && <p>С извлечением {extracted} из {data.vacancies.length} · из них в расчёте {inCalculation} · без даты публикации {unknownDates}</p>}
+        {limit !== null && data.matched_count > limit && <p>Состав ограничен до {limit} вакансий.
+          {' '}{'collection_query' in data.input.filters
+            ? 'Сначала идут новые публикации, затем вакансии без даты.'
+            : 'Записи отобраны по внутреннему идентификатору.'}</p>}
+      </div>}
+      {participationNotice && <Feedback>{participationNotice}</Feedback>}
+      <VacancyTable data={data} busy={busy} disabled={disabled} changeParticipation={changeParticipation} />
     </section>
     {data.vacancies.length > 0 && <section aria-labelledby="demand-terms-title">
       <div className="demand-result-heading">

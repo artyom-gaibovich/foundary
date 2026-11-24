@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { SettingsPage, type NavigationGuard } from './settings/SettingsPage';
-import { OperationsPage } from './operations/OperationsPage';
 import { ConnectionsPage } from './connections/ConnectionsPage';
 import { ProfessionDesignPage } from './design/ProfessionDesignPage';
 import { ResumeWorkspace } from './resumes/ResumeWorkspace';
-import { DemandPage } from './demand/DemandPage';
 import { AdaptationPage } from './adaptation/AdaptationPage';
 import { type Version } from './resumes/model';
+
+const OperationsPage = lazy(() => import('./operations/OperationsPage').then(module => ({ default: module.OperationsPage })));
+const DemandPage = lazy(() => import('./demand/DemandPage').then(module => ({ default: module.DemandPage })));
+const CollectionPage = lazy(() => import('./collection/CollectionPage').then(module => ({ default: module.CollectionPage })));
+const CoverLetterPage = lazy(() => import('./employer/CoverLetterPage').then(module => ({ default: module.CoverLetterPage })));
 
 type Definition = { sections: { key: string; label: string }[]; types: Record<string, { fields: { key: string; label: string; type: string }[] }> };
 type Storage = { backend: 'pending' | 'postgres'; versions: number; demand_source: string; unavailable_references: number };
@@ -74,14 +77,16 @@ function ResumeDocument({ version }: { version: Version }) {
   </article>;
 }
 
-type Route = 'resume' | 'demand' | 'adaptation' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
+type Route = 'resume' | 'demand' | 'collection' | 'adaptation' | 'cover-letter' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
 const routes: Record<Route, { title: string; path: string }> = {
   resume: { title: 'Резюме', path: '/' },
   design: { title: 'Направления', path: '/profession-design' },
   professions: { title: 'Редактор направлений', path: '/settings/professions' },
   rules: { title: 'Правила и профили', path: '/settings/rules' },
   demand: { title: 'Вакансии и выборки', path: '/demand' },
+  collection: { title: 'Сбор вакансий', path: '/vacancy-collection' },
   adaptation: { title: 'Адаптация резюме', path: '/adaptation' },
+  'cover-letter': { title: 'Письмо по ссылке', path: '/cover-letter' },
   operations: { title: 'Операции', path: '/operations' },
   connections: { title: 'Подключения', path: '/connections' },
 };
@@ -121,7 +126,8 @@ export function App() {
   return <><a className="skip-link" href="#main">К содержимому</a><div className={`shell ${menu ? 'menu-open' : ''}`}>
     <aside className="sidebar" id="navigation"><div className="brand">foundary</div><nav aria-label="Основная навигация">{(Object.keys(routes) as Route[]).filter(key => key !== 'professions').map(key => <button key={key} aria-current={route === key || route === 'professions' && key === 'design' ? 'page' : undefined} onClick={() => navigate(key)}>{routes[key].title}</button>)}</nav><p className="sidebar-footer">Локальное рабочее пространство<br />Один оператор</p></aside>
     <div className="workspace"><header className="toolbar"><button className="menu-button" aria-controls="navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}>Навигация</button><span>Рабочее пространство</span><span className="status">{status.value?.backend === 'postgres' ? 'Данные сохранены локально' : status.loading ? 'Проверяем хранение…' : 'Перенос ожидает проверки'}</span></header>
-      <main id="main" tabIndex={-1}>{route === 'operations' ? <OperationsPage /> : route === 'connections' ? <ConnectionsPage /> : route === 'design' ?
+      <main id="main" tabIndex={-1}><Suspense fallback={<p role="status" className="notice">Открываем раздел…</p>}>
+        {route === 'operations' ? <OperationsPage /> : route === 'connections' ? <ConnectionsPage /> : route === 'design' ?
         <ProfessionDesignPage guard={guard} openEditor={definitionId => navigate('professions', definitionId)} openConnections={() => navigate('connections')}
           candidates={versions.map(version => ({
             id: version.version_id,
@@ -134,5 +140,8 @@ export function App() {
       <ResumeWorkspace versions={versions} versionsLoading={resumes.loading} versionsError={resumes.error}
         revision={revision} refresh={retry} activated={status.value?.backend === 'postgres'} guard={guard}
         renderVersion={version => <ResumeDocument key={version.version_id} version={version} />} />
-      </> : route === 'adaptation' ? <AdaptationPage /> : <DemandPage />}</main></div></div></>;
+      </> : route === 'adaptation' ? <AdaptationPage /> : route === 'cover-letter'
+        ? <CoverLetterPage versions={{ versions, loading: resumes.loading, error: resumes.error, refresh: retry }} />
+        : route === 'collection' ? <CollectionPage /> : <DemandPage />}
+      </Suspense></main></div></div></>;
 }

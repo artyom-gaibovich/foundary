@@ -1,5 +1,6 @@
 """Один цикл исполнителя с heartbeat, прерыванием и повтором доставки ответа."""
 
+from contextvars import copy_context
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from time import monotonic, sleep
@@ -9,6 +10,7 @@ from foundary.common import ApplicationError
 from foundary.runs.application.execution import StageQueue
 from foundary.runs.application.executor import ExecuteStageInput, StageExecutionError, StageExecutor
 from foundary.runs.domain.execution import HEARTBEAT, POLL
+from foundary.runtime_logging import log_context
 
 RESULT_FAILURE_KIND = {
     "structure": "RESUME_PARSE_STRUCTURE_INVALID",
@@ -63,7 +65,13 @@ class StageWorker:
             except Exception:
                 responses.put((None, "EXECUTOR_FAILED"))
 
-        Thread(target=execute, name=f"foundary-stage-{authority.attempt_id}", daemon=True).start()
+        with log_context(
+            correlation_id=lease.correlation_id or authority.operation_id,
+            run_id=lease.snapshot_id, operation_id=authority.operation_id, stage_id=authority.stage_id,
+            attempt_id=authority.attempt_id, attempt_number=authority.fencing_counter, stage=lease.kind,
+        ):
+            context = copy_context()
+        Thread(target=context.run, args=(execute,), name=f"foundary-stage-{authority.attempt_id}", daemon=True).start()
         try:
             outcome = self._monitor(authority, responses, stop, deadline, expires_at, lease.lease_seconds)
             if outcome:

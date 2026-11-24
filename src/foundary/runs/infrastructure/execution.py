@@ -8,6 +8,8 @@ from foundary.employer.domain.follow_up import OPERATION as EMPLOYER_OPERATION, 
 from foundary.resumes.domain.adaptation_plan import OPERATION_KIND as ADAPTATION_OPERATION
 from foundary.resumes.domain.intake import IMPORT_OPERATIONS
 from foundary.runs.domain.model_result import validate_payload
+from foundary.runs.infrastructure.execution_logging import execution_transaction, operation_event
+from foundary.runtime_logging import current_correlation_id
 from foundary.runs.domain.execution import (
     AttemptAuthority, ERROR_MESSAGES, LEASE, STAGE_TIMEOUT, StageLease,
     assert_request_hash, assert_result_hash, cancelled_error, check_transition,
@@ -52,16 +54,17 @@ def database_time(conn):
     return conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
 
 
-def set_ready(conn, op, stage, audit):
+def set_ready(conn, op, stage, audit, *, from_request=False):
     conn.execute("""
         UPDATE run_stages SET available_at=clock_timestamp(),deadline_at=NULL,automatic_attempts=0,error_code=NULL
         WHERE stage_id=%s
         """, (stage["stage_id"],))
     transition(conn, "stage", stage, "ready", audit, op["operation_id"], stage["stage_id"])
     transition(conn, "operation", op, "queued", audit, op["operation_id"])
+    operation_event("operation.queued", "INFO", "queued", op, stage, from_request=from_request)
 
 
-def activate(conn, op, stage, audit):
+def activate(conn, op, stage, audit, *, from_request=False):
     if stage["approval_required"]:
         transition(conn, "stage", stage, "waiting_decision", audit, op["operation_id"], stage["stage_id"])
         if op["status"] != "waiting_decision":
@@ -69,16 +72,19 @@ def activate(conn, op, stage, audit):
         else:
             conn.execute("UPDATE run_operations SET revision=revision+1,updated_at=clock_timestamp() WHERE operation_id=%s",
                          (op["operation_id"],))
+        operation_event("operation.waiting_decision", "INFO", "waiting_decision", op, stage, from_request=from_request)
     else:
-        set_ready(conn, op, stage, audit)
+        set_ready(conn, op, stage, audit, from_request=from_request)
 
 
-def cancel_remaining(conn, op, audit):
+def cancel_remaining(conn, op, audit, *, attempt=None, now=None, from_request=False):
     stages = conn.execute(f"SELECT * FROM run_stages WHERE operation_id=%s AND {UNFINISHED} ORDER BY position",
                           (op["operation_id"],)).fetchall()
     for stage in stages:
         transition(conn, "stage", stage, "cancelled", audit, op["operation_id"], stage["stage_id"])
     transition(conn, "operation", op, "cancelled", audit, op["operation_id"])
+    operation_event("operation.completed", "INFO", "cancelled", op, stages[0] if stages else None,
+                    attempt, now=now, from_request=from_request)
 
 
 def snapshot(conn, snapshot_id):
@@ -122,17 +128,18 @@ class PostgresOperationCommands:
         self.check_adaptation = check_adaptation
 
     def prepare(self, value):
-        with self.db.connection(write=True) as conn:
+        correlation_id = current_correlation_id()
+        with execution_transaction(self.db) as conn:
             context = snapshot(conn, value.snapshot_id)
             verify_operation_snapshot(value, context)
             if self.source_admission:
                 self.source_admission(conn, value.operation_type, context["body"])
             created = conn.execute("""
-                INSERT INTO run_operations(operation_id,snapshot_id,operation_type,request_id,input_hash,status,actor,reason)
-                VALUES (%s,%s,%s,%s,%s,'preparing',%s,%s)
+                INSERT INTO run_operations(operation_id,snapshot_id,operation_type,request_id,input_hash,status,actor,reason,correlation_id)
+                VALUES (%s,%s,%s,%s,%s,'preparing',%s,%s,%s)
                 ON CONFLICT DO NOTHING RETURNING operation_id
                 """, (value.operation_id, value.snapshot_id, value.operation_type, value.request_id,
-                      value.input_hash, value.audit.actor, value.audit.reason)).fetchone()
+                      value.input_hash, value.audit.actor, value.audit.reason, correlation_id)).fetchone()
             if created is None:
                 existing = conn.execute("""
                     SELECT operation_id,input_hash FROM run_operations WHERE operation_type=%s AND request_id=%s
@@ -142,7 +149,7 @@ class PostgresOperationCommands:
                 assert_request_hash(existing["input_hash"], value.input_hash)
                 return str(existing["operation_id"])
 
-            op = {"operation_id": value.operation_id}
+            op = {"operation_id": value.operation_id, "snapshot_id": value.snapshot_id, "correlation_id": correlation_id}
             transition(conn, "operation", op, "preparing", value.audit, value.operation_id)
             for index, item in enumerate(value.stages):
                 stage = item.definition
@@ -156,29 +163,31 @@ class PostgresOperationCommands:
             return value.operation_id
 
     def cancel(self, operation_id, audit):
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op = operation(conn, operation_id)
             if op["status"] in {"cancel_requested", "cancelled"}:
                 return
             if op["status"] == "running":
                 transition(conn, "operation", op, "cancel_requested", audit, operation_id)
+                operation_event("operation.cancel.requested", "INFO", "cancel_requested", op,
+                                current_stage(conn, operation_id), from_request=True)
             else:
-                cancel_remaining(conn, op, audit)
+                cancel_remaining(conn, op, audit, from_request=True)
 
     def retry(self, operation_id, audit):
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op = operation(conn, operation_id)
             if op["status"] != "failed":
                 state_conflict()
             stage = current_stage(conn, operation_id)
             if stage["error_code"] == "EXTERNAL_OUTCOME_UNKNOWN":
                 state_conflict()
-            set_ready(conn, op, stage, audit)
+            set_ready(conn, op, stage, audit, from_request=True)
 
     def decide(self, operation_id, decision):
         body = decision.body()
         request_hash = checksum(body)
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op = operation(conn, operation_id)
             existing = conn.execute("SELECT operation_id,request_hash FROM run_decisions WHERE decision_id=%s",
                                     (decision.decision_id,)).fetchone()
@@ -213,9 +222,9 @@ class PostgresOperationCommands:
                 state_conflict()
             conn.execute("UPDATE run_stages SET decision_id=%s WHERE stage_id=%s", (decision.decision_id, stage["stage_id"]))
             if decision.action == "reject":
-                cancel_remaining(conn, op, decision.audit)
+                cancel_remaining(conn, op, decision.audit, from_request=True)
             elif not result:
-                set_ready(conn, op, stage, decision.audit)
+                set_ready(conn, op, stage, decision.audit, from_request=True)
             else:
                 if op["operation_type"] == OPERATION_KIND:
                     if self.accept_design is None:
@@ -226,8 +235,9 @@ class PostgresOperationCommands:
                 transition(conn, "stage", stage, "succeeded", decision.audit, operation_id, stage["stage_id"])
                 if decision.action == "accept":
                     transition(conn, "operation", op, "succeeded", decision.audit, operation_id)
+                    operation_event("operation.completed", "INFO", "succeeded", op, stage, from_request=True)
                 else:
-                    activate(conn, op, current_stage(conn, operation_id), decision.audit)
+                    activate(conn, op, current_stage(conn, operation_id), decision.audit, from_request=True)
 
     @staticmethod
     def _accepted_resume(conn, op, context, result, decision):
@@ -261,7 +271,7 @@ class PostgresStageQueue:
     def claim(self, worker_id, supported_kinds, models=None, *, operation_id=None):
         if not worker_id.strip() or len(worker_id) > 180:
             raise ApplicationError("OPERATION_INPUT_INVALID", "Укажите идентификатор исполнителя.")
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op = conn.execute("""
                 SELECT o.* FROM run_operations o JOIN run_snapshots c USING (snapshot_id)
                 JOIN run_stages s ON s.operation_id=o.operation_id AND s.status='ready'
@@ -315,7 +325,7 @@ class PostgresStageQueue:
             return StageLease(authority, stage["kind"], input_hash, canonical(stage["input"]),
                               canonical(context["body"]), str(context["snapshot_id"]), context["checksum"],
                               canonical(results), canonical(decisions), (expires_at - now).total_seconds(),
-                              (deadline - now).total_seconds())
+                              (deadline - now).total_seconds(), str(op["correlation_id"] or operation_id))
 
     def _authority(self, conn, authority):
         op = operation(conn, authority.operation_id)
@@ -343,13 +353,14 @@ class PostgresStageQueue:
             stale_attempt()
 
     def start(self, authority):
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op, stage, attempt, now = self._authority(conn, authority)
             self._live(op, stage, attempt, now)
             if attempt["status"] == "leased":
                 transition(conn, "attempt", attempt, "running", Audit(authority.worker_id, "Начало выполнения"),
                            authority.operation_id, authority.stage_id, authority.attempt_id)
                 conn.execute("UPDATE run_attempts SET started_at=%s WHERE attempt_id=%s", (now, authority.attempt_id))
+                operation_event("operation.attempt.started", "INFO", "started", op, stage, attempt)
 
     def heartbeat(self, authority):
         with self.db.connection(write=True) as conn:
@@ -362,7 +373,7 @@ class PostgresStageQueue:
             return False
 
     def complete(self, authority, result_json):
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op, stage, attempt, now = self._authority(conn, authority)
             if op["status"] in {"cancel_requested", "cancelled"}:
                 cancelled_error()
@@ -410,18 +421,20 @@ class PostgresStageQueue:
             conn.execute("UPDATE run_stages SET result_id=%s WHERE stage_id=%s",
                          (authority.attempt_id, authority.stage_id))
             transition(conn, "attempt", attempt, "succeeded", audit, authority.operation_id, authority.stage_id, authority.attempt_id)
+            operation_event("operation.attempt.completed", "INFO", "succeeded", op, stage, attempt, now=now)
             if stage["review"] == "none":
                 transition(conn, "stage", stage, "succeeded", audit, authority.operation_id, authority.stage_id)
                 activate(conn, op, current_stage(conn, authority.operation_id), audit)
             else:
                 transition(conn, "stage", stage, "waiting_decision", audit, authority.operation_id, authority.stage_id)
                 transition(conn, "operation", op, "waiting_decision", audit, authority.operation_id)
+                operation_event("operation.waiting_decision", "INFO", "waiting_decision", op, stage, attempt)
             return authority.attempt_id
 
     def fail(self, authority, error_code):
         if error_code not in ERROR_MESSAGES:
             raise ApplicationError("OPERATION_INPUT_INVALID", "Код ошибки исполнителя неизвестен.")
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op, stage, attempt, now = self._authority(conn, authority)
             self._live(op, stage, attempt, now)
             if attempt["status"] != "running":
@@ -429,7 +442,7 @@ class PostgresStageQueue:
             self._close_failed(conn, op, stage, attempt, now, "failed", error_code)
 
     def acknowledge_cancel(self, authority):
-        with self.db.connection(write=True) as conn:
+        with execution_transaction(self.db) as conn:
             op, stage, attempt, now = self._authority(conn, authority)
             if op["status"] == "cancelled" and attempt["status"] == "cancelled":
                 return
@@ -442,7 +455,7 @@ class PostgresStageQueue:
         recovered = 0
         # За одну транзакцию меняется состояние одной операции.
         for _ in range(50):
-            with self.db.connection(write=True) as conn:
+            with execution_transaction(self.db) as conn:
                 op = conn.execute("""
                     SELECT o.* FROM run_operations o
                     JOIN run_stages s ON s.operation_id=o.operation_id AND s.status IN ('leased','ready')
@@ -479,25 +492,30 @@ class PostgresStageQueue:
     def _close_cancelled(conn, op, stage, attempt, now, audit):
         conn.execute("UPDATE run_attempts SET finished_at=%s WHERE attempt_id=%s", (now, attempt["attempt_id"]))
         transition(conn, "attempt", attempt, "cancelled", audit, op["operation_id"], stage["stage_id"], attempt["attempt_id"])
-        cancel_remaining(conn, op, audit)
+        operation_event("operation.attempt.completed", "INFO", "cancelled", op, stage, attempt, now=now)
+        cancel_remaining(conn, op, audit, attempt=attempt, now=now)
 
     @staticmethod
-    def _set_failed(conn, op, stage, audit, error_code):
+    def _set_failed(conn, op, stage, audit, error_code, attempt=None):
         conn.execute("UPDATE run_stages SET error_code=%s,available_at=NULL WHERE stage_id=%s",
                      (error_code, stage["stage_id"]))
         transition(conn, "stage", stage, "failed", audit, op["operation_id"], stage["stage_id"])
         transition(conn, "operation", op, "failed", audit, op["operation_id"])
+        operation_event("operation.completed", "ERROR", "failed", op, stage, attempt, error_code=error_code)
 
     def _close_failed(self, conn, op, stage, attempt, now, status, error_code):
         audit = Audit(SYSTEM, ERROR_MESSAGES[error_code])
         conn.execute("UPDATE run_attempts SET finished_at=%s,error_code=%s WHERE attempt_id=%s",
                      (now, error_code, attempt["attempt_id"]))
         transition(conn, "attempt", attempt, status, audit, op["operation_id"], stage["stage_id"], attempt["attempt_id"])
+        operation_event("operation.attempt.completed", "WARNING", status, op, stage, attempt, error_code=error_code,
+                        now=now)
         available_at = retry_at(now, stage["deadline_at"], stage["automatic_attempts"], error_code)
         if available_at is None:
-            self._set_failed(conn, op, stage, audit, error_code)
+            self._set_failed(conn, op, stage, audit, error_code, attempt)
         else:
             conn.execute("UPDATE run_stages SET available_at=%s,error_code=%s WHERE stage_id=%s",
                          (available_at, error_code, stage["stage_id"]))
             transition(conn, "stage", stage, "ready", audit, op["operation_id"], stage["stage_id"])
             transition(conn, "operation", op, "queued", audit, op["operation_id"])
+            operation_event("operation.retry.scheduled", "WARNING", "scheduled", op, stage, attempt, error_code=error_code)

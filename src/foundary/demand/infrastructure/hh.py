@@ -3,13 +3,13 @@
 import http.client
 from html.parser import HTMLParser
 import json
-import re
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from foundary.common import ApplicationError
+from foundary.demand.domain.hh_link import vacancy_link
 from foundary.demand.domain.workspace import vacancy_record
+from foundary.runtime_logging import provider_call
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -35,23 +35,17 @@ class DescriptionText(HTMLParser):
 
 class HhVacancyReader:
     def resolve(self, url):
-        try:
-            parsed = urlsplit(url)
-            host = parsed.hostname or ""
-            match = re.fullmatch(r"/vacancy/([0-9]{1,20})/?", parsed.path)
-            valid = (parsed.scheme == "https" and (host == "hh.ru" or host.endswith(".hh.ru"))
-                     and parsed.port in {None, 443} and parsed.username is None and parsed.password is None)
-        except ValueError:
-            valid = False
-        if not valid or not match:
-            raise ApplicationError("VACANCY_URL_INVALID",
-                                   "Укажите HTTPS-ссылку на вакансию hh.ru или вставьте описание.")
-        vacancy_id = match.group(1)
+        vacancy_id, link = vacancy_link(url)
         request = Request(f"https://api.hh.ru/vacancies/{vacancy_id}",
                           headers={"User-Agent": "foundary/0.1", "Accept": "application/json"})
+        with provider_call("hh") as exchange:
+            return self._read_vacancy(request, link, vacancy_id, exchange)
+
+    def _read_vacancy(self, request, link, vacancy_id, exchange):
         limit = 1024 * 1024
         try:
             with build_opener(NoRedirect()).open(request, timeout=6) as response:
+                exchange.status = getattr(response, "status", None)
                 raw = response.read(limit + 1)
             if len(raw) > limit:
                 raise ValueError()
@@ -68,10 +62,11 @@ class HhVacancyReader:
             skills = ", ".join(item["name"] for item in data.get("key_skills") or [] if item.get("name"))
             return vacancy_record(
                 "url", vacancy_id, vacancy_id, data.get("name"), (data.get("employer") or {}).get("name"),
-                f"https://{host}/vacancy/{vacancy_id}", {"description": description, "key_skills": skills},
+                link, {"description": description, "key_skills": skills},
                 experience=(data.get("experience") or {}).get("id"),
             )
         except HTTPError as error:
+            exchange.status = error.code
             reason = {
                 403: "hh ограничил доступ к карточке.",
                 404: "Вакансия удалена или недоступна.",

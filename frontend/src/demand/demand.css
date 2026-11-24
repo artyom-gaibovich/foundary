@@ -4,28 +4,28 @@
   overflow-wrap: anywhere;
 }
 
-.demand-page fieldset {
+.demand-filters fieldset:not(.MuiOutlinedInput-notchedOutline) {
   border: 0;
   padding: 0;
   margin: 0;
   min-width: 0;
 }
 
-.demand-page legend {
+.demand-filters fieldset:not(.MuiOutlinedInput-notchedOutline) > legend {
   padding: 0;
   margin-bottom: 6px;
 }
 
-.demand-page label {
+.demand-page label:not(.MuiInputLabel-root) {
   display: grid;
   gap: 5px;
   font-size: .875rem;
   min-width: 0;
 }
 
-.demand-page input:not([type=checkbox], [type=radio]),
-.demand-page select,
-.demand-page textarea {
+.demand-page input:not([type=checkbox], [type=radio], .MuiInputBase-input),
+.demand-page select:not(.MuiInputBase-input),
+.demand-page textarea:not(.MuiInputBase-input) {
   border: 1px solid #48576a;
   border-radius: 7px;
   background: var(--bg);
@@ -52,6 +52,22 @@
 .demand-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .demand-point-grid { grid-template-columns: minmax(190px, 1fr) minmax(0, 2fr); }
 .demand-experience { grid-column: 1 / -1; }
+.demand-settings {
+  margin-block: 14px 20px;
+  padding-block: 12px 16px;
+  border-block: 1px solid var(--line);
+}
+.demand-settings h3 { margin: 0 0 10px; }
+.demand-settings-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: 12px;
+  align-items: start;
+}
+.demand-prompt, .demand-sample-controls { display: grid; gap: 8px; min-width: 0; }
+.demand-prompt p, .demand-sample-controls p { margin: 0; font-size: .875rem; }
+.demand-prompt button { justify-self: start; }
+.demand-coverage p { margin-block: 4px; }
 
 .demand-choices, .demand-actions, .demand-result-heading, .demand-fields {
   display: flex;
@@ -60,7 +76,7 @@
   align-items: center;
 }
 
-.demand-choices label, .demand-page .demand-include {
+.demand-page .demand-choices label, .demand-page label.demand-include {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -100,22 +116,29 @@
   border-radius: 12px;
 }
 
-.demand-vacancy, .demand-term {
+.demand-term {
   display: grid;
   align-items: center;
   gap: 2px 16px;
   padding: 10px 16px;
 }
-.demand-vacancy { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto; }
 .demand-term { grid-template-columns: minmax(0, .75fr) minmax(0, 1.25fr); }
 .demand-list > li + li { border-top: 1px solid var(--line); }
-.demand-list h3, .demand-list p { margin: 0; }
-.demand-list p, .demand-vacancy > span { font-size: .875rem; }
+.demand-list p { margin: 0; font-size: .875rem; }
 .demand-list details { border: 0; padding: 0; margin: 0; }
-.demand-vacancy details { grid-column: 1 / -1; }
 .demand-list details summary { min-height: 36px; color: #a9d1f7; font-size: .875rem; }
-.demand-list dd { margin: 3px 0 14px; max-width: 75ch; }
-.demand-list dt { font-weight: 600; }
+.vacancy-card dd { margin: 3px 0 14px; max-width: 75ch; }
+.vacancy-card dt { font-weight: 600; }
+.vacancy-card-status { display: flex; flex-wrap: wrap; gap: 8px; }
+.vacancy-table-title.MuiButton-root { min-width: 0; padding-inline: 4px; text-align: start; }
+.vacancy-table-title span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
 .demand-term ul { padding-inline-start: 20px; margin: 6px 0 10px; }
 .demand-actions { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 16px; }
 .demand-snapshot-id { font-variant-numeric: tabular-nums; }
@@ -123,10 +146,12 @@
 
 @media (max-width: 760px) {
   .demand-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .demand-point-grid, .demand-vacancy, .demand-term { grid-template-columns: minmax(0, 1fr); }
+  .demand-point-grid, .demand-term { grid-template-columns: minmax(0, 1fr); }
+  .demand-settings-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 460px) {
   .demand-filter-grid { grid-template-columns: minmax(0, 1fr); }
+  .demand-settings-fields { grid-template-columns: minmax(0, 1fr); }
   .demand-result-heading label { width: 100%; }
   .demand-actions { align-items: start; flex-direction: column; }
 }

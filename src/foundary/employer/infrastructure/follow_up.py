@@ -19,11 +19,19 @@ class PostgresFollowUpReader:
                             (operation_id,)).fetchone()
 
     def history(self, version_id):
+        return self._entries(version_id, by_operation=False)
+
+    def entry(self, operation_id):
+        rows = self._entries(operation_id, by_operation=True)
+        return rows[0] if rows else None
+
+    def _entries(self, identifier, *, by_operation):
+        field = "f.operation_id" if by_operation else "f.version_id"
         with self.db.connection() as conn:
-            return conn.execute("""
+            return conn.execute(f"""
                 SELECT f.operation_id, f.version_id, f.demand_id, f.vacancy_key, o.status, o.created_at,
-                       p.body#>'{demand,vacancy}' AS vacancy,
-                       p.body#>>'{executor,model}' AS model,
+                       p.body->'demand'->'vacancy' AS vacancy,
+                       p.body->'executor'->>'model' AS model,
                        s.kind, s.input->>'message' AS message, s.error_code, s.result_id,
                        CASE WHEN o.status NOT IN ('cancelled', 'cancel_requested')
                             THEN r.body->'payload' END AS result,
@@ -36,14 +44,14 @@ class PostgresFollowUpReader:
                     SELECT body, revision FROM employer_letter_revisions WHERE operation_id=f.operation_id
                     ORDER BY revision DESC LIMIT 1
                 ) l ON true
-                WHERE f.version_id=%s ORDER BY o.created_at DESC, f.operation_id
-                """, (version_id,)).fetchall()
+                WHERE {field}=%s ORDER BY o.created_at DESC, f.operation_id
+                """, (identifier,)).fetchall()
 
     def options(self):
         with self.db.connection() as conn:
             return conn.execute("""
                 SELECT s.snapshot_id, s.created_at, s.body->>'mode' AS mode,
-                       COALESCE(NULLIF(s.body#>>'{input,filters,search_query}',''),
+                       COALESCE(s.body#>>'{selection,name}', NULLIF(s.body#>>'{input,filters,search_query}',''),
                                 s.body#>>'{vacancies,0,title}') AS label,
                        (SELECT jsonb_agg(jsonb_build_object('key', vacancy->>'key', 'title', vacancy->>'title'))
                         FROM jsonb_array_elements(s.body->'vacancies') vacancy) AS vacancies
@@ -52,11 +60,11 @@ class PostgresFollowUpReader:
 
 
 class PostgresFollowUpWriter:
-    def __init__(self, db, persist_operation, decide):
-        self.db, self.persist_operation, self.decide = db, persist_operation, decide
+    def __init__(self, transaction, persist_operation, decide):
+        self.transaction, self.persist_operation, self.decide = transaction, persist_operation, decide
 
     def launch(self, value, digest, context, operation):
-        with self.db.connection(write=True) as conn:
+        with self.transaction() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"employer/{value.request_id}",))
             existing = PostgresFollowUpReader.request_in_transaction(conn, value.request_id)
             if existing:
@@ -70,7 +78,7 @@ class PostgresFollowUpWriter:
         return value.request_id
 
     def save_letter(self, value, text):
-        with self.db.connection(write=True) as conn:
+        with self.transaction() as conn:
             row = conn.execute("""
                 SELECT o.status, o.revision, p.checksum AS snapshot_hash, s.stage_id, s.result_id,
                        r.checksum AS result_hash

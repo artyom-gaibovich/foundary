@@ -1,4 +1,5 @@
 import { useEffect, useState, type MutableRefObject, type ReactNode } from 'react';
+import { ActionButton, Feedback } from '../ui/controls';
 import { type NavigationGuard } from '../settings/SettingsPage';
 import { DraftPanel } from './DraftPanel';
 import { ExportPanel } from './ExportPanel';
@@ -123,8 +124,8 @@ export function ResumeWorkspace({ versions, versionsLoading, versionsError, revi
     <div className="heading">
       <h1 id="resume-title">Резюме</h1>
       <div className="resume-actions">
-        <button type="button" onClick={() => { refresh(); changed(); }}>Обновить</button>
-        {selection.kind !== 'new' && <button type="button" className="resume-primary" onClick={() => choose({ kind: 'new' })}>Импорт резюме</button>}
+        <ActionButton onClick={() => { refresh(); changed(); }}>Обновить</ActionButton>
+        {selection.kind !== 'new' && <ActionButton variant="contained" onClick={() => choose({ kind: 'new' })}>Импорт резюме</ActionButton>}
       </div>
     </div>
     {pending && <div className="notice" role="alert">
@@ -135,9 +136,7 @@ export function ResumeWorkspace({ versions, versionsLoading, versionsError, revi
       </div>
     </div>}
     {!activated && <p className="notice" role="status">Импорт доступен после проверки переноса данных.</p>}
-    {loadError && <div className="notice error" role="alert">
-      <p>{loadError}</p><button type="button" onClick={() => { refresh(); changed(); }}>Повторить загрузку</button>
-    </div>}
+    {loadError && <Feedback error retry={() => { refresh(); changed(); }}>{loadError}</Feedback>}
     <div className="resume-grid">
       <ResumeLibrary candidates={candidates} selection={selection} choose={choose} sourceId={sourceId} />
       <div className="resume-main">

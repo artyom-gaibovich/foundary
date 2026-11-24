@@ -1,0 +1,64 @@
+.cover-letter-page {
+  display: grid;
+  gap: 1.25rem;
+  max-width: 42rem;
+  min-width: 0;
+}
+
+.cover-letter-page :is(h1, h2, h3, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cover-letter-page h2 {
+  font-size: 1.125rem;
+}
+
+.cover-letter-page h3 {
+  font-size: 1rem;
+}
+
+.cover-letter-flow,
+.cover-letter-section,
+.cover-letter-vacancy {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+}
+
+.cover-letter-section + .cover-letter-section {
+  margin-top: 0.5rem;
+}
+
+.cover-letter-vacancy {
+  gap: 0.5rem;
+  border-block: 1px solid var(--line);
+  padding-block: 0.875rem;
+}
+
+.cover-letter-page .cover-letter-description {
+  white-space: pre-wrap;
+  margin-top: 0.5rem;
+}
+
+.cover-letter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.875rem;
+}
+
+.cover-letter-page :is(button, .cover-letter-actions a, summary) {
+  min-height: 44px;
+}
+
+.cover-letter-page :is(.cover-letter-actions a, summary) {
+  align-content: center;
+}
+
+@media (max-width: 480px) {
+  .cover-letter-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

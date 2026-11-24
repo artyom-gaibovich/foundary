@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { ActionButton, Feedback, FormField, SelectField } from '../ui/controls';
 import { type Candidate } from './ResumeLibrary';
 import { fileContents, importUrl, maxFileSize, maxTextLength, post, type Source } from './model';
 
@@ -55,19 +56,15 @@ export function ImportSource({ candidates, parent, imported, activated, onDirty 
     </>}
     <form className="resume-form" onSubmit={submit}>
       {!parent && <div className="resume-form-grid">
-        {candidates.length > 0 && <label className="resume-control">Кандидат
-          <select value={candidateId} onChange={event => { setCandidateId(event.target.value); dirty(); }}>
+        {candidates.length > 0 && <SelectField label="Кандидат" value={candidateId}
+          onChange={event => { setCandidateId(event.target.value); dirty(); }}>
             <option value="">Новый кандидат</option>
             {candidates.map(candidate => <option value={candidate.id} key={candidate.id}>{candidate.label}</option>)}
-          </select>
-        </label>}
-        {!candidateId && <label className="resume-control">Имя кандидата
-          <input required maxLength={200} value={name} onChange={event => { setName(event.target.value); dirty(); }} />
-        </label>}
-        <label className="resume-control">Карьерная цель
-          <input placeholder="Например, инженер по данным" maxLength={200} value={target}
-            onChange={event => { setTarget(event.target.value); dirty(); }} />
-        </label>
+        </SelectField>}
+        {!candidateId && <FormField label="Имя кандидата" required value={name} slotProps={{ htmlInput: { maxLength: 200 } }}
+          onChange={event => { setName(event.target.value); dirty(); }} />}
+        <FormField label="Карьерная цель" placeholder="Например, инженер по данным" value={target}
+          slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => { setTarget(event.target.value); dirty(); }} />
       </div>}
       {!parent && <fieldset className="resume-mode">
         <legend>Источник</legend>
@@ -78,16 +75,14 @@ export function ImportSource({ candidates, parent, imported, activated, onDirty 
         <input type="file" accept=".txt,.md,.pdf,.docx,.html" onChange={event => { setFile(event.target.files?.[0]); dirty(); }}
           aria-describedby="resume-file-limits" />
         <small id="resume-file-limits">TXT, MD, PDF, DOCX или HTML. До 10 МиБ. PDF — до 100 страниц.</small>
-      </label> : <label className="resume-control">{parent ? 'Распознанный текст' : 'Текст резюме'}
-        <textarea rows={8} value={text} onChange={event => { setText(event.target.value); dirty(); }}
-          aria-describedby="resume-text-limits" />
-        <small id="resume-text-limits">{textLength.toLocaleString('ru-RU')} из 200 000 символов{parent ? ' · новый источник, связанный с файлом' : ''}</small>
-      </label>}
-      {error && <p role="alert" className="error">{error}</p>}
+      </label> : <FormField label={parent ? 'Распознанный текст' : 'Текст резюме'} multiline rows={8} value={text}
+        onChange={event => { setText(event.target.value); dirty(); }}
+        helperText={`${textLength.toLocaleString('ru-RU')} из 200 000 символов${parent ? ' · новый источник, связанный с файлом' : ''}`} />}
+      {error && <Feedback error>{error}</Feedback>}
       <div className="resume-actions">
-        <button className="resume-primary" disabled={!activated || busy} type="submit">
+        <ActionButton variant="contained" disabled={!activated || busy} type="submit">
           {busy ? 'Сохраняем источник…' : mode === 'file' ? 'Загрузить и извлечь текст' : 'Сохранить текст'}
-        </button>
+        </ActionButton>
       </div>
     </form>
   </section>;

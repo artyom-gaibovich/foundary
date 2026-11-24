@@ -1,0 +1,48 @@
+.ui-records-table {
+  width: 100%;
+  min-width: 0;
+}
+
+.ui-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-block: 12px;
+}
+
+.ui-table-toolbar > .MuiTextField-root {
+  flex: 1 1 170px;
+}
+
+.ui-table-toolbar > .MuiTextField-root:first-child {
+  flex-basis: 250px;
+}
+
+.ui-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ui-panel-header h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ui-panel-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 24px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 460px) {
+  .ui-panel-header,
+  .ui-panel-content { padding-inline: 16px; }
+}

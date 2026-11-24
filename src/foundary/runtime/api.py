@@ -6,15 +6,15 @@ import asyncio
 import base64
 import binascii
 import json
-import logging
 import os
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse, Response, FileResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from starlette.exceptions import HTTPException
 from foundary.common import ApplicationError, Audit, canonical, new_id
 from foundary.resumes.application.accept import AcceptInput
 from foundary.resumes.application.adaptation_inputs import OPERATION_KIND as ADAPTATION_OPERATION
@@ -29,11 +29,15 @@ from foundary.settings.domain.design_proposal import OPERATION_KIND as DESIGN_OP
 from foundary.runs.application.connections import SaveConnection
 from foundary.runtime.design_api import design_routes
 from foundary.runtime.adaptation_api import adaptation_routes
+from foundary.runtime.collection_api import collection_routes
 from foundary.runtime.demand_api import demand_routes
 from foundary.runtime.employer_api import employer_routes
+from foundary.runtime.frontend import serve_frontend
 from foundary.runtime.publication_api import publication_routes
+from foundary.runtime.request_logging import error_response, log_api_request
 from foundary.runtime.resume_api import resume_routes
 from foundary.runtime.runner_api import runner_routes
+from foundary.runtime_logging import configure_runtime_logging, write_event
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
 from foundary.runs.application.execution import (
     DecideOperationInput, Decision, OperationActionInput, PrepareOperationInput, ReadOperationsInput, StageDefinition,
@@ -178,9 +182,10 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
                 await asyncio.to_thread(services.deliver_acceptance_events.execute)
             except ApplicationError as error:
                 if error.code != "STORAGE_NOT_ACTIVATED":
-                    logging.getLogger("foundary").error("execution_maintenance_failed code=%s", error.code)
-            except Exception as error:
-                logging.getLogger("foundary").error("execution_maintenance_failed type=%s", type(error).__name__)
+                    write_event("operation.maintenance.failed", level="ERROR", outcome="failed", error_code=error.code)
+            except Exception:
+                write_event("operation.maintenance.failed", level="ERROR", outcome="failed",
+                            error_code="STORAGE_UNAVAILABLE")
             await asyncio.sleep(POLL)
 
     @asynccontextmanager
@@ -197,27 +202,31 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
                     await maintenance
 
     app = FastAPI(title="foundary", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+    app.middleware("http")(log_api_request)
     app.include_router(runner_routes(services, runner_token_file))
     app.include_router(design_routes(services))
     app.include_router(resume_routes(services.resume_import))
     app.include_router(demand_routes(services))
+    app.include_router(collection_routes(services))
     app.include_router(adaptation_routes(services))
     app.include_router(employer_routes(services))
     app.include_router(publication_routes(services))
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
-        return JSONResponse(status_code=error.status, content={"code": error.code, "message": error.message, "details": error.details, "retryable": error.status == 503, "correlation_id": new_id()})
+        return error_response(request, error.status, error.code, error.message, details=error.details)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, error):
-        return JSONResponse(status_code=422, content={"code": "INPUT_INVALID", "message": "Проверьте обязательные поля и типы данных.", "details": [{"path": ".".join(map(str, e["loc"])), "reason": e["type"]} for e in error.errors()], "retryable": False, "correlation_id": new_id()})
+        details = [{"path": ".".join(map(str, e["loc"])), "reason": e["type"]} for e in error.errors()]
+        return error_response(request, 422, "INPUT_INVALID", "Проверьте обязательные поля и типы данных.", details=details)
 
-    @app.exception_handler(Exception)
-    async def unexpected_error(request, error):
-        correlation_id = new_id()
-        logging.getLogger("foundary").error("request_failed correlation_id=%s type=%s", correlation_id, type(error).__name__)
-        return JSONResponse(status_code=503, content={"code": "STORAGE_UNAVAILABLE", "message": "Хранилище недоступно. Проверьте локальные сервисы и повторите действие.", "details": [], "retryable": True, "correlation_id": correlation_id})
+    @app.exception_handler(HTTPException)
+    async def http_error(request, error):
+        request.state.runtime_error_code = f"HTTP_{error.status_code}"
+        return JSONResponse(status_code=error.status_code, headers=error.headers, content={
+            "detail": error.detail, "correlation_id": request.state.correlation_id,
+        })
 
     @app.get("/health/ready")
     def ready():
@@ -416,20 +425,14 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
 
         @app.get("/{path:path}")
         def frontend(path: str):
-            target = (root / path).resolve()
-            if not target.is_relative_to(root):
-                raise ApplicationError("NOT_FOUND", "Страница не найдена.", 404)
-            if path.startswith(("api/", "health/")):
-                raise ApplicationError("NOT_FOUND", "Метод не найден.", 404)
-            response = FileResponse(target if target.is_file() else root / "index.html")
-            response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
-            return response
+            return serve_frontend(root, path)
     return app
 
 
 def application():
     from foundary.runtime.bootstrap import build_services
     from foundary.storage.postgres import Database
+    configure_runtime_logging("api")
     db = Database.from_environment()
 
     def storage_status():

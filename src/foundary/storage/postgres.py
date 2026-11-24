@@ -22,12 +22,16 @@ class Database:
     def connection(self, *, write=False, cutover=True):
         with psycopg.connect(self.dsn, row_factory=dict_row) as conn:
             if write:
-                conn.execute("SELECT pg_advisory_xact_lock_shared(%s)", (WRITE_LOCK,))
-                if cutover:
-                    row = conn.execute("SELECT backend FROM admin_runtime WHERE singleton").fetchone()
-                    if row is None or row["backend"] != "postgres":
-                        raise ApplicationError("STORAGE_NOT_ACTIVATED", "Перенос ещё не проверен и хранение не переключено.", 409)
+                self.write_barrier(conn, cutover=cutover)
             yield conn
+
+    @staticmethod
+    def write_barrier(conn, *, cutover=True):
+        conn.execute("SELECT pg_advisory_xact_lock_shared(%s)", (WRITE_LOCK,))
+        if cutover:
+            row = conn.execute("SELECT backend FROM admin_runtime WHERE singleton").fetchone()
+            if row is None or row["backend"] != "postgres":
+                raise ApplicationError("STORAGE_NOT_ACTIVATED", "Перенос ещё не проверен и хранение не переключено.", 409)
 
     def ready(self, migration_dir):
         from foundary.storage.migrations import required_migrations

@@ -76,8 +76,8 @@ def adaptation_routes(services):
         return json.loads(services.read_operations.execute(ReadOperationsInput(operation_id)))
 
     @router.get("/inputs")
-    def options():
-        return json.loads(view_json(services.adaptation_results.options()))
+    def options(demand_id: UUID | None = None):
+        return json.loads(view_json(services.adaptation_results.options(str(demand_id) if demand_id else None)))
 
     @router.post("/plans", status_code=201)
     def prepare(body: AdaptationBody):

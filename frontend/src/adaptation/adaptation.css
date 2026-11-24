@@ -8,12 +8,12 @@
 .adapt-inputs form { padding-top: 12px; }
 .adapt-inputs form > button { margin-top: 16px; }
 .adapt-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px; }
-.adaptation-page label:not(.checkbox) { display: grid; gap: 5px; margin-bottom: 10px; font-size: .875rem; min-width: 0; }
-.adaptation-page :is(input:not([type="checkbox"]), select, textarea) {
+.adaptation-page label:not(.checkbox, .MuiInputLabel-root) { display: grid; gap: 5px; margin-bottom: 10px; font-size: .875rem; min-width: 0; }
+.adaptation-page :is(input:not([type="checkbox"]), select, textarea):not(.MuiInputBase-input) {
   min-width: 0; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #48586a; border-radius: 7px;
   background: var(--bg); color: var(--text); font: inherit;
 }
-.adaptation-page textarea { resize: vertical; }
+.adaptation-page textarea:not(.MuiInputBase-input) { resize: vertical; }
 .adaptation-page :is(select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .adaptation-page button:disabled { opacity: .6; cursor: default; }
 .adaptation-page .adapt-primary { background: #205688; border-color: #477dab; color: #fff; }
@@ -29,6 +29,7 @@
 .adapt-fold { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 3px; }
 .adapt-fold > summary { font-weight: 650; }
 .adapt-fold > summary span { margin-left: 8px; color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.adapt-fold > .MuiTextField-root { margin-top: 16px; }
 .adapt-terms { list-style: none; padding: 0; margin: 8px 0; }
 .adapt-terms li { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .adapt-terms li p { margin: 6px 0; }

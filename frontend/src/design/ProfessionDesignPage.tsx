@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type MutableRefObject } from 'react';
+import { ActionButton, FormField } from '../ui/controls';
 import { Check, Dialog, ErrorNotice, Select } from '../settings/controls';
 import { id, SettingsError, type History, type Summary } from '../settings/model';
 import type { NavigationGuard } from '../settings/SettingsPage';
@@ -64,7 +65,7 @@ export function ProfessionDesignPage({ guard, candidates, openEditor, openConnec
   return <div className="design-page">
     <header className="heading design-heading">
       <div><h1>Профессиональные направления</h1><p>Разработайте структуру и правила в разговоре с помощником.</p></div>
-      <button type="button" onClick={() => openEditor()}>Редактор направлений</button>
+      <ActionButton onClick={() => openEditor()}>Редактор направлений</ActionButton>
     </header>
     {error && <ErrorNotice error={error} retry={() => setRefresh(value => value + 1)} />}
     {!catalog && !error && <p role="status" className="notice">Загружаем сессии разработки…</p>}
@@ -72,10 +73,10 @@ export function ProfessionDesignPage({ guard, candidates, openEditor, openConnec
       <div className="design-toolbar">
         {current && <Select label="Сессия разработки" value={current.session_id} options={catalog.sessions.map(session => [session.session_id, session.title])}
           change={session => leave(() => select(session))} />}
-        <button type="button" className="settings-primary" onClick={() => leave(() => {
+        <ActionButton variant="contained" onClick={() => leave(() => {
           setRefresh(value => value + 1);
           setCreating(true);
-        })}>Новая сессия</button>
+        })}>Новая сессия</ActionButton>
         <span className="muted">Кандидат не требуется</span>
       </div>
       {current ? <DesignSession key={current.session_id} summary={current} guard={guard} candidates={candidates}
@@ -110,13 +111,11 @@ function StartDialog({ workspaces, close, saved }: { workspaces: Summary[]; clos
       {workspaces.length > 0 && <Select label="Направление" value={definition}
         options={[[ '', 'Новое направление' ], ...workspaces.map(item => [item.definition_id, item.label] as const)]}
         change={value => { setDefinition(value); setTitle(workspaces.find(item => item.definition_id === value)?.label ?? ''); }} disabled={busy} />}
-      <label className="settings-field">Название сессии
-        <input autoFocus required maxLength={200} placeholder="Например, преподаватель информатики" value={title}
-          disabled={busy} onChange={event => setTitle(event.target.value)} />
-      </label>
+      <FormField label="Название сессии" fullWidth autoFocus required placeholder="Например, преподаватель информатики"
+        value={title} disabled={busy} slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => setTitle(event.target.value)} />
       {error && <ErrorNotice error={error} />}
-      <div className="design-actions"><button type="button" disabled={busy} onClick={close}>Отмена</button>
-        <button className="settings-primary" type="submit" disabled={busy || !title.trim()}>Начать интервью</button></div>
+      <div className="design-actions"><ActionButton disabled={busy} onClick={close}>Отмена</ActionButton>
+        <ActionButton variant="contained" type="submit" disabled={busy || !title.trim()}>Начать интервью</ActionButton></div>
     </form>
   </Dialog>;
 }
@@ -345,10 +344,9 @@ function DesignSession({ summary, guard, connections, candidates, openEditor, op
           </div>
         </div>}
         <form onSubmit={submit} className="design-compose design-form">
-          <label className="settings-field">Реплика оператора
-            <textarea rows={3} maxLength={20000} value={text} onChange={event => setText(event.target.value)} disabled={busy}
-              placeholder="Что важно показать в работе специалиста?" />
-          </label>
+          <FormField label="Реплика оператора" fullWidth multiline minRows={3} value={text}
+            slotProps={{ htmlInput: { maxLength: 20000 } }} onChange={event => setText(event.target.value)} disabled={busy}
+            placeholder="Что важно показать в работе специалиста?" />
           <div className="design-inputs">
             <Select label="Исполнитель" value={connection} options={[[ '', 'Выберите подключение' ],
               ...connections.map(item => [item.connection_id, `${item.name} · ${item.model}`] as const)]}
@@ -362,7 +360,7 @@ function DesignSession({ summary, guard, connections, candidates, openEditor, op
             <button type="button" onClick={refreshConnections}>Обновить подключения</button>
           </div>}
           <div className="design-actions">
-            <button className="settings-primary" type="submit" disabled={!dirty || !connection || Boolean(blocking) || busy}>Отправить реплику</button>
+            <ActionButton variant="contained" type="submit" disabled={!dirty || !connection || Boolean(blocking) || busy}>Отправить реплику</ActionButton>
             {turn && !turn.operation_id && <button type="button" disabled={!connection || Boolean(blocking) || busy}
               onClick={() => void action(() => launch(turn.message_id, revision))}>Отправить сохранённую реплику</button>}
           </div>

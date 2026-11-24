@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { ActionButton, Feedback, FormField, SelectField } from '../ui/controls';
 import { post, ResumeRequestError, running, useResource, type Connection, type Direction, type Status } from '../resumes/model';
 import { PlanPanel } from './PlanPanel';
 import { ResultPanel } from './ResultPanel';
@@ -20,9 +21,10 @@ function parseList(source: string, name: string) {
 
 export function AdaptationPage() {
   const query = new URLSearchParams(location.search);
+  const preferredDemand = query.get('demand') ?? '';
   const [operationId, setOperationId] = useState(query.get('operation') ?? '');
   const [source, setSource] = useState(query.get('source') ?? '');
-  const [demandId, setDemandId] = useState(query.get('demand') ?? '');
+  const [demandId, setDemandId] = useState(preferredDemand);
   const [connection, setConnection] = useState('');
   const [profile, setProfile] = useState('balance');
   const [policy, setPolicy] = useState<keyof typeof policies>('honest');
@@ -38,7 +40,9 @@ export function AdaptationPage() {
   const [revision, setRevision] = useState(0);
   const [inputsRevision, setInputsRevision] = useState(0);
   const [error, setError] = useState('');
-  const choices = useResource<Choices>(`${adaptationUrl}/inputs`, inputsRevision);
+  const demandQuery = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(preferredDemand)
+    ? '?demand_id=' + preferredDemand : '';
+  const choices = useResource<Choices>(`${adaptationUrl}/inputs${demandQuery}`, inputsRevision);
   const connectionList = useResource<{ connections: Connection[] }>('/api/connections', inputsRevision);
   const workspaceList = useResource<{ workspaces: Direction[] }>('/api/settings/workspaces', inputsRevision);
   const operation = useResource<Adaptation>(operationId ? operationUrl(operationId) : undefined, revision);
@@ -125,8 +129,8 @@ export function AdaptationPage() {
     <div className="heading"><div><h1>Адаптация резюме</h1><p>Проверьте основания для изменений, подтвердите план и примите результат после сравнения.</p></div></div>
     <ol className="adapt-steps" aria-label="Этапы адаптации">{stages.map((item, index) => <li key={item}
       aria-current={index === activeStep ? 'step' : undefined} data-complete={index < activeStep}>{item}</li>)}</ol>
-    {readError && <div className="notice error" role="alert"><p>{readError}</p><button onClick={() => { refresh(); setInputsRevision(value => value + 1); }}>Повторить загрузку</button></div>}
-    {error && <p className="notice error" role="alert">{error}</p>}
+    {readError && <Feedback error retry={() => { refresh(); setInputsRevision(value => value + 1); }}>{readError}</Feedback>}
+    {error && <Feedback error>{error}</Feedback>}
     <details className="adapt-inputs" open={!plan || changed ? true : undefined}>
       <summary>Входы адаптации</summary>
       <form onSubmit={prepare}>
@@ -138,40 +142,48 @@ export function AdaptationPage() {
         {choices.value && !choices.value.demand.length && <p>Зафиксируйте <a href="/demand">выборку вакансий или точечный спрос</a>.</p>}
         {connectionList.value && !connectionList.value.connections.length && <p>Добавьте <a href="/connections">подключение исполнителя</a>.</p>}
         <div className="adapt-fields">
-          <label>Исходное резюме<select required value={source} onChange={event => update(setSource, event.target.value, true)}>
+          <SelectField label="Исходное резюме" required value={source} onChange={event => update(setSource, event.target.value, true)}>
             <option value="">Выберите принятую версию</option>
             {choices.value?.sources.map(item => <option key={item.version_id} value={item.version_id}>
               {item.label ?? 'Кандидат'} · {item.profession} · {dates(item.accepted_at)}{item.gate === 'weak' ? ' · Есть ограничения' : ''}
             </option>)}
-          </select></label>
-          <label>Снимок спроса<select required value={demandId} onChange={event => update(setDemandId, event.target.value, true)}>
+          </SelectField>
+          <SelectField label="Снимок спроса" required value={demandId} onChange={event => update(setDemandId, event.target.value, true)}>
             <option value="">Выберите снимок спроса</option>
             {choices.value?.demand.map(item => <option key={item.snapshot_id} value={item.snapshot_id}>
               {item.mode === 'niche' ? 'Ниша' : 'Одна вакансия'} · {item.label ?? dates(item.created_at)} · ред. {item.revision}
             </option>)}
-          </select></label>
-          <label>Исполнитель<select required value={connection} onChange={event => update(setConnection, event.target.value)}>
+          </SelectField>
+          <SelectField label="Исполнитель" required value={connection} onChange={event => update(setConnection, event.target.value)}>
             <option value="">Выберите подключение</option>
             {connectionList.value?.connections.map(item => <option key={item.connection_id} value={item.connection_id}>{item.name} · {item.model}</option>)}
-          </select></label>
-          <label>Профиль подачи<select value={profile} onChange={event => update(setProfile, event.target.value)}>
+          </SelectField>
+          <SelectField label="Профиль подачи" value={profile} onChange={event => update(setProfile, event.target.value)}>
             {Object.entries(profiles).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
             {workspaceList.value?.workspaces.filter(item => item.kind === 'profile' && item.active_revision_id).map(item =>
               <option key={item.definition_id} value={item.definition_id}>{item.active_label ?? item.label}</option>)}
-          </select></label>
-          {demand?.mode === 'point' && <label>Политика дополнений<select value={policy} onChange={event => update(value => setPolicy(value as keyof typeof policies), event.target.value)}>
+          </SelectField>
+          {demand?.mode === 'point' && <SelectField label="Политика дополнений" value={policy}
+            onChange={event => update(value => setPolicy(value as keyof typeof policies), event.target.value)}>
             {Object.entries(policies).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-          </select></label>}
-          <label>Целевая роль<input maxLength={200} value={role} onChange={event => update(setRole, event.target.value)} /></label>
+          </SelectField>}
+          <FormField label="Целевая роль" value={role} slotProps={{ htmlInput: { maxLength: 200 } }}
+            onChange={event => update(setRole, event.target.value)} />
         </div>
         <details className="adapt-fold"><summary>Контекст и разовые правила</summary>
-          <div className="adapt-fields"><label>Грейд<input maxLength={200} value={grade} onChange={event => update(setGrade, event.target.value)} /></label>
-            <label>Специализация<input maxLength={200} value={specialization} onChange={event => update(setSpecialization, event.target.value)} /></label>
-            <label>Площадка<input maxLength={200} value={platform} onChange={event => update(setPlatform, event.target.value)} /></label></div>
-          <label>Разовые правила в JSON<textarea value={oneOff} rows={3} onChange={event => update(setOneOff, event.target.value)} /></label>
-          <label>Решения о совместимости правил в JSON<textarea value={semanticReviews} rows={3} onChange={event => update(setSemanticReviews, event.target.value)} /></label>
+          <div className="adapt-fields">
+            <FormField label="Грейд" value={grade} slotProps={{ htmlInput: { maxLength: 200 } }} onChange={event => update(setGrade, event.target.value)} />
+            <FormField label="Специализация" value={specialization} slotProps={{ htmlInput: { maxLength: 200 } }}
+              onChange={event => update(setSpecialization, event.target.value)} />
+            <FormField label="Площадка" value={platform} slotProps={{ htmlInput: { maxLength: 200 } }}
+              onChange={event => update(setPlatform, event.target.value)} />
+          </div>
+          <FormField fullWidth multiline label="Разовые правила в JSON" value={oneOff} minRows={3}
+            onChange={event => update(setOneOff, event.target.value)} />
+          <FormField fullWidth multiline label="Решения о совместимости правил в JSON" value={semanticReviews} minRows={3}
+            onChange={event => update(setSemanticReviews, event.target.value)} />
         </details>
-        <button type="submit" className="adapt-primary" disabled={pending || !source || !demand || !connection}>Подготовить план</button>
+        <ActionButton type="submit" variant="contained" disabled={pending || !source || !demand || !connection}>Подготовить план</ActionButton>
       </form>
     </details>
     {plan && op && <div className="adapt-workspace">
@@ -188,10 +200,10 @@ export function AdaptationPage() {
         <h2>Текущий этап</h2><p className="muted">{op.model} · {plan.mode === 'niche' ? 'Нишевая адаптация' : 'Одна вакансия'}</p>
         {context.value?.snapshot.body.adaptation.target.role && <p>{context.value.snapshot.body.adaptation.target.role}</p>}
         {op.actions.includes('approve') && <><p role="status">{changed ? 'Входы изменились. Подготовьте новый план.' : 'Ожидает подтверждения плана'}</p>
-          <button type="button" className="adapt-primary" disabled={pending || changed} onClick={() => decide('approve')}>Подтвердить и запустить</button></>}
+          <ActionButton variant="contained" disabled={pending || changed} onClick={() => decide('approve')}>Подтвердить и запустить</ActionButton></>}
         {statuses[op.status] && <p role="status">{statuses[op.status]}</p>}
         {stage?.error_message && <p role="alert" className="error">{stage.error_message}</p>}
-        {op.actions.includes('accept') && <button type="button" className="adapt-primary" disabled={pending || !readyToAccept} onClick={() => decide('accept')}>Принять версию</button>}
+        {op.actions.includes('accept') && <ActionButton variant="contained" disabled={pending || !readyToAccept} onClick={() => decide('accept')}>Принять версию</ActionButton>}
         {op.actions.includes('accept') && report.value?.body.status !== 'fail' && !report.value?.human && report.value &&
           Object.keys(report.value.body.human_rules).length > 0 && <a href="#adapt-human-review">К ручной проверке</a>}
         {op.acceptance && <p role="status">{op.acceptance.status === 'delivered' ? 'Версия принята и сохранена.' : op.acceptance.error_message ?? 'Сохраняем принятую версию…'}</p>}

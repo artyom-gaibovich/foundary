@@ -124,6 +124,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *admin-environment
+      FOUNDARY_LOKI_PUSH_URL: ${FOUNDARY_LOKI_PUSH_URL:-}
       FOUNDARY_HH_SESSION_FILE: ${ADMIN_HH_SESSION_PATH_IN_CONTAINER:-/run/foundary-secrets/hh_session.json}
     ports:
       - "127.0.0.1:${ADMIN_HTTP_PORT}:8080"
@@ -141,6 +142,7 @@ services:
       retries: 6
     networks:
       - foundary-net
+      - foundary-logs-net
 
   foundary-admin-worker:
     image: ${ADMIN_APP_IMAGE}
@@ -148,7 +150,9 @@ services:
     working_dir: /srv/foundary
     user: foundary
     restart: unless-stopped
-    environment: *admin-environment
+    environment:
+      <<: *admin-environment
+      FOUNDARY_LOKI_PUSH_URL: ${FOUNDARY_LOKI_PUSH_URL:-}
     command: ["foundary-admin", "provider-worker"]
     volumes:
       - ${ADMIN_RUNTIME_SECRETS_DIR:-./secrets/admin-runtime}:/run/foundary-secrets:ro
@@ -157,13 +161,85 @@ services:
         condition: service_healthy
     networks:
       - foundary-net
+      - foundary-logs-net
+
+  foundary-vacancy-collection:
+    profiles: ["vacancy-collection"]
+    image: ${ADMIN_APP_IMAGE}
+    container_name: foundary-vacancy-collection
+    working_dir: /srv/foundary
+    user: foundary
+    restart: unless-stopped
+    environment:
+      <<: *admin-environment
+      FOUNDARY_LOKI_PUSH_URL: ${FOUNDARY_LOKI_PUSH_URL:-}
+      FOUNDARY_HH_COLLECTION_TOKEN_FILE: ${ADMIN_HH_COLLECTION_TOKEN_PATH_IN_CONTAINER:-/run/foundary-secrets/hh-collection.token}
+      FOUNDARY_HH_COLLECTION_USER_AGENT: ${FOUNDARY_HH_COLLECTION_USER_AGENT:-}
+    command: ["foundary-admin", "collection-worker"]
+    volumes:
+      - ${ADMIN_RUNTIME_SECRETS_DIR:-./secrets/admin-runtime}:/run/foundary-secrets:ro
+    depends_on:
+      foundary-admin-api:
+        condition: service_healthy
+    networks:
+      - foundary-net
+      - foundary-logs-net
+
+  foundary-loki:
+    profiles: ["runtime-logs"]
+    image: ${ADMIN_LOKI_IMAGE:-grafana/loki:3.6.21}
+    container_name: foundary-loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/foundary.yaml"]
+    volumes:
+      - ./docker/runtime-logs/loki.yaml:/etc/loki/foundary.yaml:ro
+      - foundary-loki-data:/loki
+    networks:
+      - foundary-logs-net
+
+  foundary-grafana:
+    profiles: ["runtime-logs"]
+    image: ${ADMIN_GRAFANA_IMAGE:-grafana/grafana:12.4.10}
+    container_name: foundary-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_GRAFANA_PASSWORD:-admin}
+    ports:
+      - "127.0.0.1:${ADMIN_GRAFANA_PORT:-11183}:3000"
+    volumes:
+      - ./docker/runtime-logs/grafana.yaml:/etc/grafana/provisioning/datasources/foundary.yaml:ro
+      - foundary-grafana-data:/var/lib/grafana
+    depends_on:
+      - foundary-loki
+    networks:
+      - foundary-logs-net
+
+  foundary-log-query:
+    profiles: ["runtime-logs"]
+    image: ${ADMIN_LOG_QUERY_IMAGE:-nginx:1.28-alpine}
+    container_name: foundary-log-query
+    restart: unless-stopped
+    user: "101:101"
+    entrypoint: ["nginx", "-g", "daemon off;", "-c", "/etc/nginx/foundary.conf"]
+    ports:
+      - "127.0.0.1:${ADMIN_LOG_QUERY_PORT:-11184}:8080"
+    volumes:
+      - ./docker/runtime-logs/query.conf:/etc/nginx/foundary.conf:ro
+    depends_on:
+      - foundary-loki
+    networks:
+      - foundary-logs-net
 
 volumes:
   foundary-clickhouse-data:
   foundary-postgres-data:
   foundary-admin-files:
   foundary-admin-backups:
+  foundary-loki-data:
+  foundary-grafana-data:
 
 networks:
   foundary-net:
+    driver: bridge
+  foundary-logs-net:
     driver: bridge

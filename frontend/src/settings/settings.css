@@ -85,17 +85,8 @@
 }
 .settings-editor-header h2 { margin: 0 0 4px; font-size: 22px; }
 .settings-editor-header p { margin: 0; font-size: 14px; }
-.settings-state {
-  flex: 0 0 auto;
-  display: inline-block;
-  border: 1px solid var(--settings-line);
-  padding: 3px 8px;
-  border-radius: 6px;
-  color: var(--settings-muted);
-  font-size: 13px;
-}
-.settings-state.warning, .settings-warning { color: var(--settings-warning); }
-.settings-state.success, .settings-success { color: var(--settings-success); }
+.settings-warning { color: var(--settings-warning); }
+.settings-success { color: var(--settings-success); }
 .settings-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -155,7 +146,7 @@
 .settings-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .settings-section-heading :is(h2, h3, h4) { margin: 0; }
 .settings-inline { display: flex; flex-wrap: wrap; gap: 8px; }
-.settings-inline .settings-field { flex: 1 1 140px; }
+.settings-inline :is(.settings-field, .MuiTextField-root) { flex: 1 1 140px; }
 .settings-inline-end { align-items: end; }
 .settings-meta { margin-bottom: 24px; }
 .settings-message { border: 1px solid var(--settings-line); background: #202b36; border-radius: 7px; overflow-wrap: anywhere; padding: 12px 14px; margin: 0 0 16px; }
@@ -164,17 +155,7 @@
 .settings-message button { margin-top: 8px; }
 .settings-error { color: var(--settings-error); }
 .settings-error li + li { margin-top: 6px; }
-.settings-dialog {
-  width: min(520px, calc(100vw - 28px));
-  padding: 24px;
-  border: 1px solid var(--settings-line);
-  border-radius: 12px;
-  background: var(--settings-surface);
-  color: var(--text);
-}
-.settings-dialog h2 { margin-top: 0; }
-.settings-dialog::backdrop { background: rgb(5 9 14 / 75%); }
-.settings-dialog .settings-actions, .settings-dialog .settings-message { margin-top: 16px; }
+.settings-dialog-content .settings-actions, .settings-error-actions { margin-top: 16px; }
 .settings-remove { color: var(--settings-error); background: transparent; }
 
 .editor-section { margin-top: 24px; }
@@ -219,7 +200,7 @@ details.editor-section > summary { color: var(--text); font-weight: 650; margin-
 .sample-edit .settings-section-heading { margin-bottom: 4px; }
 .owned-records { border: 1px solid var(--settings-line); border-width: 1px 0 0; padding-top: 10px; }
 .field-references { min-width: 0; border: 1px solid var(--settings-line); padding: 10px 12px; margin: 0; }
-.field-references .settings-field { margin-top: 8px; }
+.field-references :is(.settings-field, .MuiTextField-root) { margin-top: 8px; }
 .sample-edit + button { margin-top: 10px; }
 
 .revision-history { padding: 0; list-style: none; margin: 0; }
@@ -232,7 +213,7 @@ details.editor-section > summary { color: var(--text); font-weight: 650; margin-
 .revision-history p { margin: 6px 0; }
 .revision-history > li > button { margin-top: 8px; }
 .imported-settings > h3 { margin-top: 0; }
-.imported-settings > .settings-field { margin-top: 18px; }
+.imported-settings > :is(.settings-field, .MuiTextField-root) { margin-top: 18px; }
 .imported-rule p { margin-bottom: 6px; }
 
 .effective-layout { display: grid; grid-template-columns: minmax(245px, .85fr) minmax(0, 2fr); gap: 22px; align-items: start; }

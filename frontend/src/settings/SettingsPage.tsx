@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { ActionButton, StatusBadge } from '../ui/controls';
 import { Dialog, ErrorNotice, Select, Text } from './controls';
 import { EffectiveRules } from './EffectiveRules';
 import { ExamplesEditor } from './Examples';
@@ -57,8 +58,8 @@ function SavedHistory({ form, open, updated }: { form: Form; open: (entry: Histo
   return <ol className="revision-history">{history.map((entry, index) => <li key={entry.revision_id}>
     <div className="revision-title">
       <strong>Редакция {history.length - index} · {entry.stage === 'draft' ? 'Черновик' : 'Утверждение'}</strong>
-      {form.saved?.active_revision_id === entry.revision_id && <span className="settings-state success">Действует</span>}
-      {entry.restored_from && <span className="settings-state">Восстановление</span>}
+      {form.saved?.active_revision_id === entry.revision_id && <StatusBadge tone="success">Действует</StatusBadge>}
+      {entry.restored_from && <StatusBadge>Восстановление</StatusBadge>}
     </div>
     <p className="muted">{entry.actor} · <time dateTime={entry.created_at}>{new Date(entry.created_at.replace(' ', 'T')).toLocaleString('ru-RU')}</time></p>
     <p>{entry.reason}</p>
@@ -217,7 +218,7 @@ export function SettingsPage({ professions, guard, initialDefinitionId }: {
   return <div className="settings-page" aria-busy={busy}>
     <header className="heading settings-heading">
       <div><h1>{title}</h1><p>{professions ? 'Структура резюме, словарь и правила для профессиональной области.' : 'Настройте подачу и проверьте применимость правил до адаптации.'}</p></div>
-      {professions && <button type="button" onClick={() => addDirection('empty')}>Новое направление</button>}
+      {professions && <ActionButton onClick={() => addDirection('empty')}>Новое направление</ActionButton>}
     </header>
     {!professions && <nav className="settings-tabs workspace-switch" aria-label="Рабочая область правил">
       <button type="button" aria-current={screen === 'catalog' ? 'page' : undefined} onClick={() => switchScreen('catalog')}>Настройки</button>
@@ -261,16 +262,18 @@ export function SettingsPage({ professions, guard, initialDefinitionId }: {
           <div className="settings-empty">
             <h2>{professions ? 'Создайте профессиональное направление' : 'Выберите, что нужно настроить'}</h2>
             <p>{professions ? 'Откройте готовую структуру или начните с пустой. Достаточно синтетического примера.' : 'Профиль задаёт плотность подачи. Набор объединяет правила общего реестра или площадки.'}</p>
-            {professions ? <button className="settings-primary" type="button" onClick={() => addDirection('it')}>Открыть IT-структуру</button>
-              : <button className="settings-primary" type="button" onClick={() => setScreen('effective')}>Проверить действующие правила</button>}
+            {professions ? <ActionButton variant="contained" onClick={() => addDirection('it')}>Открыть IT-структуру</ActionButton>
+              : <ActionButton variant="contained" onClick={() => setScreen('effective')}>Проверить действующие правила</ActionButton>}
           </div>)}
         {form && <>
           <div className="settings-editor-header">
             <div><h2>{titleOf(form.body) || `Новое: ${kindNames[form.kind].toLowerCase()}`}</h2>
               <p className="muted">{descriptions[tab] ?? (tab === 'imported' ? 'Настройки, перенесённые из прежнего хранилища.' : 'Термины и варианты написания.')}</p>
             </div>
-            <span role="status" className={`settings-state ${dirty ? 'warning' : form.saved?.latest_stage === 'active' ? 'success' : ''}`}>
-              {dirty ? 'Есть несохранённые изменения' : form.saved?.latest_stage === 'active' ? 'Действующая редакция' : 'Черновик сохранён'}
+            <span role="status">
+              <StatusBadge tone={dirty ? 'warning' : form.saved?.latest_stage === 'active' ? 'success' : 'default'}>
+                {dirty ? 'Есть несохранённые изменения' : form.saved?.latest_stage === 'active' ? 'Действующая редакция' : 'Черновик сохранён'}
+              </StatusBadge>
             </span>
           </div>
           <nav className="settings-tabs" aria-label="Разделы редактора">
@@ -278,11 +281,11 @@ export function SettingsPage({ professions, guard, initialDefinitionId }: {
           </nav>
           <footer className="settings-editor-footer">
             <div className="settings-actions">
-              <button type="button" disabled={busy} onClick={validate}>Проверить</button>
-              <button type="button" disabled={busy || !dirty} onClick={() => openCommand({ stage: 'draft' })}>Сохранить черновик</button>
+              <ActionButton disabled={busy} onClick={validate}>Проверить</ActionButton>
+              <ActionButton disabled={busy || !dirty} onClick={() => openCommand({ stage: 'draft' })}>Сохранить черновик</ActionButton>
             </div>
-            <button className="settings-primary" type="button" disabled={busy || (!dirty && form.saved?.latest_stage === 'active')}
-              onClick={() => openCommand({ stage: 'active' })}>Утвердить редакцию</button>
+            <ActionButton variant="contained" disabled={busy || (!dirty && form.saved?.latest_stage === 'active')}
+              onClick={() => openCommand({ stage: 'active' })}>Утвердить редакцию</ActionButton>
           </footer>
           {error && !command && <ErrorNotice error={error} />}
           {conflict && <div className="settings-message settings-warning" role="status">
@@ -309,9 +312,9 @@ export function SettingsPage({ professions, guard, initialDefinitionId }: {
     {pending && <Dialog title="Сохранить изменения?" close={() => setPending(undefined)}>
       <p>В редакторе есть несохранённый ввод.</p>
       <div className="settings-actions">
-        <button type="button" className="settings-primary" onClick={() => { openCommand({ stage: 'draft', after: pending.next }); setPending(undefined); }}>Сохранить и перейти</button>
-        <button type="button" onClick={() => setPending(undefined)}>Остаться</button>
-        <button type="button" onClick={() => { const { next, discard } = pending; setPending(undefined); discard?.(); next(); }}>Уйти без сохранения</button>
+        <ActionButton variant="contained" onClick={() => { openCommand({ stage: 'draft', after: pending.next }); setPending(undefined); }}>Сохранить и перейти</ActionButton>
+        <ActionButton onClick={() => setPending(undefined)}>Остаться</ActionButton>
+        <ActionButton onClick={() => { const { next, discard } = pending; setPending(undefined); discard?.(); next(); }}>Уйти без сохранения</ActionButton>
       </div>
     </Dialog>}
     {command && <Dialog title={command.restore ? 'Восстановить редакцию' : command.stage === 'active' ? 'Утвердить редакцию' : 'Сохранить черновик'}
@@ -321,8 +324,8 @@ export function SettingsPage({ professions, guard, initialDefinitionId }: {
       <Text label="Причина изменения" area value={reason} change={setReason} />
       {error && <ErrorNotice error={error} />}
       <div className="settings-actions">
-        <button type="button" className="settings-primary" disabled={busy || !reason.trim()} onClick={save}>{command.restore ? 'Восстановить' : command.stage === 'active' ? 'Утвердить' : 'Сохранить'}</button>
-        <button type="button" disabled={busy} onClick={() => { setCommand(undefined); setError(undefined); }}>Отмена</button>
+        <ActionButton variant="contained" disabled={busy || !reason.trim()} onClick={save}>{command.restore ? 'Восстановить' : command.stage === 'active' ? 'Утвердить' : 'Сохранить'}</ActionButton>
+        <ActionButton disabled={busy} onClick={() => { setCommand(undefined); setError(undefined); }}>Отмена</ActionButton>
       </div>
     </Dialog>}
   </div>;

@@ -1,30 +1,59 @@
 """HTTP-контракт выборки, решений оператора и снимка спроса."""
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Path
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from foundary.common import view_json
-from foundary.demand.domain.workspace import DemandInput, FrequencyOptions, VacancyFilters
+from foundary.demand.domain.workspace import MAX_SAMPLE, DemandInput, FrequencyOptions, VacancyFilters
 
 Experience = Literal["noExperience", "between1And3", "between3And6", "moreThan6"]
 Source = Literal["key_skills", "requirements", "nice_to_have", "responsibilities", "description"]
 
 
-class SampleBody(BaseModel):
+class DemandParameters(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source: Literal["niche", "id", "url", "text"] = "niche"
-    value: str = Field(default="", max_length=100_000)
     search_query: str = Field(default="", max_length=500)
+    collection_query: str = Field(default="", max_length=500)
+    publication_days: int | None = Field(default=30, ge=1, le=3650)
+    unknown_publication: Literal["include", "exclude", "only"] = "include"
     experience: list[Experience] = Field(default_factory=list, max_length=4)
     prompt_id: int | None = Field(default=None, ge=1, le=4294967295)
-    limit: int = Field(default=100, ge=1, le=500)
+    limit: int | None = Field(default=100, ge=1, le=MAX_SAMPLE)
     sources: list[Source] = Field(default_factory=lambda: list(FrequencyOptions().sources), min_length=1, max_length=5)
-    min_df: int = Field(default=2, ge=1, le=500)
+    min_df: int = Field(default=2, ge=1, le=MAX_SAMPLE)
     min_token_len: int | None = Field(default=None, ge=1, le=40)
+
+    @model_validator(mode="after")
+    def validate_queries(self):
+        if "\x00" in self.search_query or "\x00" in self.collection_query:
+            raise ValueError("Поиск содержит нулевой символ.")
+        return self
+
+    def to_input(self, source="niche", value="", *, collection_run_id=None):
+        niche = source == "niche"
+        filters = VacancyFilters(
+            search_query=self.search_query.strip() if niche else "",
+            experience=tuple(dict.fromkeys(self.experience)) if niche else (),
+            prompt_id=self.prompt_id if source in {"niche", "id"} else None,
+            limit=self.limit if niche else 1,
+            collection_query=self.collection_query if niche else "",
+            publication_days=self.publication_days if niche else None,
+            unknown_publication=self.unknown_publication if niche else "include",
+            collection_run_id=collection_run_id if niche else None,
+        )
+        min_token_len = self.min_token_len or (3 if niche else 2)
+        frequency = FrequencyOptions(tuple(dict.fromkeys(self.sources)), self.min_df, min_token_len)
+        return DemandInput(filters, frequency, source, value)
+
+
+class SampleBody(DemandParameters):
+    source: Literal["niche", "id", "url", "text"] = "niche"
+    value: str = Field(default="", max_length=100_000)
+    collection_run_id: UUID | None = None
     workspace_id: UUID | None = None
     revision: int = Field(default=0, ge=0)
 
@@ -34,7 +63,7 @@ class SampleBody(BaseModel):
             self.value = self.value.strip()
         if bool(self.workspace_id) != bool(self.revision):
             raise ValueError("Для существующей выборки укажите её редакцию.")
-        if "\x00" in self.value or "\x00" in self.search_query:
+        if "\x00" in self.value:
             raise ValueError("Текст содержит нулевой символ.")
         if self.source == "niche" and self.value:
             raise ValueError("Точечный ввод доступен в режиме одной вакансии.")
@@ -44,16 +73,20 @@ class SampleBody(BaseModel):
             raise ValueError("Слишком длинный идентификатор или ссылка.")
         return self
 
-    def to_input(self):
-        filters = VacancyFilters(
-            self.search_query.strip() if self.source == "niche" else "",
-            tuple(dict.fromkeys(self.experience)) if self.source == "niche" else (),
-            self.prompt_id if self.source in {"niche", "id"} else None,
-            self.limit if self.source == "niche" else 1,
-        )
-        min_token_len = self.min_token_len or (3 if self.source == "niche" else 2)
-        frequency = FrequencyOptions(tuple(dict.fromkeys(self.sources)), self.min_df, min_token_len)
-        return DemandInput(filters, frequency, self.source, self.value)
+
+class SelectionBody(DemandParameters):
+    name: str = Field(min_length=1, max_length=100)
+    auto_extract: bool = False
+
+
+class UpdateSelectionBody(SelectionBody):
+    revision: int = Field(ge=1)
+
+
+class SelectionSampleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    selection_revision: int = Field(ge=1)
+    workspace_revision: int = Field(ge=0)
 
 
 class RevisionBody(BaseModel):
@@ -66,6 +99,11 @@ class VacancyChoice(RevisionBody):
     included: bool
 
 
+class VacancyChoices(RevisionBody):
+    vacancy_keys: list[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(min_length=1, max_length=MAX_SAMPLE)
+    included: bool
+
+
 class TermChoice(RevisionBody):
     term: str = Field(min_length=1)
     selected: bool
@@ -74,10 +112,43 @@ class TermChoice(RevisionBody):
 def demand_routes(services):
     router = APIRouter(prefix="/api/demand")
 
+    @router.get("/catalog")
+    def catalog():
+        return services.demand.catalog()
+
+    @router.get("/extraction-prompts/{prompt_id}")
+    def extraction_prompt(prompt_id: Annotated[int, Path(ge=1, le=4294967295)]):
+        return services.demand.prompt(prompt_id)
+
+    @router.get("/selections")
+    def selections():
+        return json.loads(view_json({"selections": services.demand.selections()}))
+
+    @router.get("/selections/{selection_id}")
+    def selection(selection_id: UUID):
+        return json.loads(view_json(services.demand.selection(str(selection_id))))
+
+    @router.post("/selections", status_code=201)
+    def create_selection(body: SelectionBody):
+        return json.loads(view_json(services.demand.save_selection(body.name, body.to_input(), auto_extract=body.auto_extract)))
+
+    @router.put("/selections/{selection_id}")
+    def update_selection(selection_id: UUID, body: UpdateSelectionBody):
+        result = services.demand.save_selection(body.name, body.to_input(), str(selection_id), body.revision,
+                                                auto_extract=body.auto_extract)
+        return json.loads(view_json(result))
+
+    @router.post("/selections/{selection_id}/sample")
+    def sample_selection(selection_id: UUID, body: SelectionSampleBody):
+        result = services.demand.sample_selection(str(selection_id), body.selection_revision, body.workspace_revision)
+        return json.loads(view_json(result))
+
     @router.post("/workspaces/sample")
     def sample(body: SampleBody):
         workspace_id = str(body.workspace_id) if body.workspace_id else None
-        return json.loads(view_json(services.demand.sample(body.to_input(), workspace_id, body.revision)))
+        value = body.to_input(body.source, body.value,
+                              collection_run_id=str(body.collection_run_id) if body.collection_run_id else None)
+        return json.loads(view_json(services.demand.sample(value, workspace_id, body.revision)))
 
     @router.get("/workspaces/{workspace_id}")
     def workspace(workspace_id: UUID):
@@ -88,6 +159,13 @@ def demand_routes(services):
         result = services.demand.exclude(str(workspace_id), body.revision, body.vacancy_key, body.included)
         return json.loads(view_json(result))
 
+    @router.put("/workspaces/{workspace_id}/vacancies")
+    def vacancies(workspace_id: UUID, body: VacancyChoices):
+        result = services.demand.set_vacancy_participation(
+            str(workspace_id), body.revision, body.vacancy_keys, body.included,
+        )
+        return json.loads(view_json(result))
+
     @router.put("/workspaces/{workspace_id}/term")
     def term(workspace_id: UUID, body: TermChoice):
         result = services.demand.select(str(workspace_id), body.revision, body.term, body.selected)
@@ -96,6 +174,10 @@ def demand_routes(services):
     @router.post("/workspaces/{workspace_id}/snapshot", status_code=201)
     def freeze(workspace_id: UUID, body: RevisionBody):
         return json.loads(view_json(services.demand.freeze(str(workspace_id), body.revision)))
+
+    @router.get("/workspaces/{workspace_id}/snapshots")
+    def snapshots(workspace_id: UUID):
+        return json.loads(view_json({"snapshots": services.demand.snapshots(str(workspace_id))}))
 
     @router.get("/snapshots/{snapshot_id}")
     def snapshot(snapshot_id: UUID):

@@ -75,11 +75,12 @@ def runner_routes(services, token_file):
         return {"ok": True}
 
     @router.post("/{worker_id}/claim")
-    def claim(worker_id: UUID):
+    def claim(worker_id: UUID, request: Request):
         worker = next((item for item in services.runner_presence.active() if item["worker_id"] == worker_id), None)
         if not worker or worker["state"] != "ready":
             raise ApplicationError("RUNNER_NOT_READY", "Runner должен подтвердить готовность.", 409)
         lease = services.runner_queue.claim(str(worker_id), SUPPORTED_KINDS, worker["models"])
+        request.state.runtime_quiet = lease is None
         return {"lease": asdict(lease) if lease else None}
 
     @router.post("/{worker_id}/attempt/{action}")

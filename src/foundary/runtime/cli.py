@@ -8,6 +8,7 @@ import sys
 from time import sleep
 from psycopg import OperationalError
 from foundary.common import ApplicationError, canonical, new_id
+from foundary.runtime_logging import configure_runtime_logging, write_event
 from foundary.runs.domain.execution import POLL
 from foundary.storage.postgres import Database
 from foundary.storage.migrations import migrate
@@ -19,7 +20,7 @@ from foundary.demand.infrastructure.clickhouse import clickhouse_client
 
 def parser():
     p = argparse.ArgumentParser(description="Хранение и безопасный перенос foundary")
-    p.add_argument("command", choices=["migrate", "analyze", "copy", "verify", "cutover", "backup", "restore", "provider-worker"])
+    p.add_argument("command", choices=["migrate", "analyze", "copy", "verify", "cutover", "backup", "restore", "provider-worker", "collection-worker"])
     p.add_argument("--report", type=Path)
     p.add_argument("--expected-report-hash")
     p.add_argument("--confirm-source-quiesced", action="store_true")
@@ -31,6 +32,7 @@ def parser():
 def run_provider_worker(db, migrations):
     from foundary.runtime.bootstrap import build_provider_worker
 
+    configure_runtime_logging("worker")
     db.ready(migrations)
     worker = build_provider_worker(db, f"provider-{new_id()}")
     try:
@@ -45,6 +47,28 @@ def run_provider_worker(db, migrations):
         return 0
 
 
+def run_collection_worker(db, migrations):
+    from foundary.runtime.bootstrap import build_collection_worker
+
+    configure_runtime_logging("worker")
+    db.ready(migrations)
+    worker = build_collection_worker(db)
+    try:
+        while True:
+            try:
+                if worker.run_one():
+                    continue
+            except OperationalError:
+                write_event("operation.maintenance.failed", level="WARNING", outcome="failed",
+                            error_code="COLLECTION_STORAGE_UNAVAILABLE")
+            except ApplicationError as error:
+                if error.code != "STORAGE_NOT_ACTIVATED":
+                    raise
+            sleep(POLL)
+    except KeyboardInterrupt:
+        return 0
+
+
 def main():
     args = parser().parse_args()
     db = Database.from_environment()
@@ -54,6 +78,8 @@ def main():
         manifest = json.loads(args.unavailable_manifest.read_text()) if args.unavailable_manifest else None
         if args.command == "provider-worker":
             return run_provider_worker(db, migrations)
+        if args.command == "collection-worker":
+            return run_collection_worker(db, migrations)
         if args.command == "migrate":
             migrate(db, migrations)
             result = {"migrated": True}

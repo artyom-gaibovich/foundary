@@ -9,7 +9,7 @@
   margin-bottom: 18px;
   border-bottom: 1px solid var(--line);
 }
-.design-toolbar .settings-field { width: min(100%, 20rem); }
+.design-toolbar .MuiTextField-root { width: min(100%, 20rem); }
 .design-toolbar > span { align-self: center; margin-left: auto; font-size: .875rem; }
 .design-workspace {
   display: grid;
@@ -64,7 +64,7 @@
 .design-form { display: grid; gap: 12px; }
 .design-form p, .design-draft-footer p { margin: 0; }
 .design-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr)); gap: 10px; }
-.design-inputs .settings-field { min-width: 0; }
+.design-inputs .MuiTextField-root { min-width: 0; }
 .design-page select { max-width: 100%; text-overflow: ellipsis; }
 .design-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .design-page button:disabled { cursor: not-allowed; opacity: .55; }

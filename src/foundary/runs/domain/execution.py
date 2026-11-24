@@ -175,6 +175,7 @@ class StageLease:
     decisions_json: str
     lease_seconds: float
     deadline_seconds: float
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)

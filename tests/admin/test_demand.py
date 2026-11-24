@@ -88,7 +88,8 @@ def test_clickhouse_unavailability_has_its_own_error(monkeypatch):
                     reason="Нужен отдельный ClickHouse с набором проверки спроса")
 def test_clickhouse_real_filters_and_extraction_selection():
     reader = clickhouse.ClickHouseVacancyReader()
-    rows, matched = reader.sample(VacancyFilters("Go разработчик", ("between3And6",), limit=2))
+    rows, matched = reader.sample(VacancyFilters(collection_query="Go разработчик",
+                                                 experience=("between3And6",), limit=2))
     assert matched == 3
     assert [row["vacancy_id"] for row in rows] == ["103", "102"]
     assert rows[0]["quality"] == "missing" and rows[0]["extraction"] is None
@@ -106,6 +107,42 @@ def test_clickhouse_real_filters_and_extraction_selection():
 def answer(response):
     assert response.status_code in {200, 201}, response.text
     return response.json()
+
+
+def test_bulk_participation_checks_revision_and_keeps_snapshots(db, tmp_path, monkeypatch):
+    services = build_services(db, tmp_path)
+    rows = [sample_row("1", {"key_skills": "PostgreSQL"}),
+            sample_row("2", {"key_skills": "Kafka"}),
+            sample_row("3", {"key_skills": "Docker"})]
+    monkeypatch.setattr(services.demand.vacancies, "sample", lambda _: (rows, len(rows)))
+    api = create_app(services, readiness=lambda: None, storage_status=lambda: {})
+    with TestClient(api) as client:
+        base = "/api/demand/workspaces"
+        original = answer(client.post(base + "/sample", json={"min_df": 1}))
+        path = f"{base}/{original['workspace_id']}"
+        revision = original["revision"]
+        snapshot = answer(client.post(path + "/snapshot", json={"revision": revision}))
+        change = {"revision": revision, "vacancy_keys": ["2", "3"], "included": False}
+        invalid = client.put(path + "/vacancies", json={**change, "vacancy_keys": ["2", "unknown"]})
+        assert invalid.status_code == 404
+        assert answer(client.get(path))["body"] == original["body"]
+        assert answer(client.get(path))["revision"] == revision
+
+        updated = answer(client.put(path + "/vacancies", json=change))
+        assert updated["revision"] == revision + 1
+        assert updated["body"]["excluded_vacancies"] == ["2", "3"]
+        assert updated["body"]["included_count"] == 1
+        assert {term["term"] for term in updated["body"]["terms"]} == {"postgresql"}
+
+        assert client.put(path + "/vacancies", json={**change, "included": True}).status_code == 409
+        assert answer(client.get(path))["revision"] == updated["revision"]
+        restored = answer(client.put(path + "/vacancies", json={
+            **change, "included": True, "revision": updated["revision"],
+        }))
+        assert restored["revision"] == revision + 2
+        assert restored["body"]["excluded_vacancies"] == []
+        assert restored["body"]["terms"] == original["body"]["terms"]
+        assert answer(client.get(f"/api/demand/snapshots/{snapshot['snapshot_id']}")) == snapshot
 
 
 def test_saved_selection_snapshot_and_operation_do_not_reread_source(db, tmp_path, contracts, monkeypatch):

@@ -1,13 +1,18 @@
 """Письмо и отказ через HTTP, очередь и историю принятой версии."""
 
 import json
+from io import BytesIO
+from urllib.error import HTTPError
 
 from fastapi.testclient import TestClient
 import pytest
 
 from foundary.common import ApplicationError, canonical, new_id
+from foundary.demand.infrastructure import hh
+from foundary.runs.infrastructure import execution_logging
 from foundary.runs.application.model_context import model_prompt
 from foundary.runs.domain.connection import CODEX
+from foundary.runs.infrastructure.execution import PostgresOperationCommands
 from foundary.runtime.api import create_app
 from foundary.runtime.bootstrap import build_services
 
@@ -64,6 +69,7 @@ def test_letter_uses_selected_executor_and_stays_with_original_version(workflow)
     [draft] = applied(client.get(path))["history"]
     assert draft["result"]["text"] == "Черновик письма"
     assert draft["letter"] is None and draft["status"] == "waiting_decision"
+    assert applied(client.get(f"/api/employer/cover-letter/{operation}")) == draft
     letter = {"result_id": result_id, "expected_revision": 0, "text": "Исправленная версия письма"}
     edit_path = f"/api/employer/{operation}/letter"
     assert applied(client.put(edit_path, json=letter)) == {"revision": 1}
@@ -76,6 +82,101 @@ def test_letter_uses_selected_executor_and_stays_with_original_version(workflow)
     assert saved["letter"] == letter["text"] and saved["version_id"] == version["version_id"]
     assert saved["demand_id"] == inputs["demand_id"] and saved["status"] == "succeeded"
     assert queue.claim(WORKER, ("cover_letter",)) is None
+
+
+def test_quick_letter_freezes_preview_and_uses_shared_history(workflow, monkeypatch):
+    client, queue, version, inputs = workflow
+    requests = []
+
+    class VacancyResponse(BytesIO):
+        status = 200
+
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(request.full_url)
+            return VacancyResponse(json.dumps({
+                "id": "1234", "name": "Разработчик", "employer": {"name": "Компания"},
+                "description": "<p>Работа с Python.</p><p>PostgreSQL.</p>",
+                "key_skills": [{"name": "Python"}],
+            }).encode())
+
+    monkeypatch.setattr(hh, "build_opener", lambda *_: Opener())
+    preview_path = "/api/employer/cover-letter/preview"
+    invalid = client.post(preview_path, json={"url": "https://example.org/vacancy/1234"})
+    assert invalid.status_code == 422 and invalid.json()["code"] == "VACANCY_URL_INVALID"
+    assert requests == []
+    preview = applied(client.post(preview_path, json={"url": "https://spb.hh.ru/vacancy/1234/?from=search"}))["vacancy"]
+    assert requests == ["https://api.hh.ru/vacancies/1234"]
+    assert preview["url"] == "https://spb.hh.ru/vacancy/1234"
+    assert preview["description"] == "Работа с Python.\nPostgreSQL."
+
+    path = f"/api/versions/{version['version_id']}/employer"
+    body = {"request_id": new_id(), "connection_id": inputs["connection_id"], "vacancy": preview}
+    response = client.post(f"{path}/cover-letter", json=body)
+    operation = applied(response)["operation_id"]
+    assert applied(client.post(f"{path}/cover-letter", json=body)) == {"operation_id": operation}
+    conflict = client.post(f"{path}/cover-letter", json={**body, "vacancy": {**preview, "title": "Другая"}})
+    assert conflict.status_code == 409
+    assert requests == ["https://api.hh.ru/vacancies/1234"]
+
+    lease = queue.claim(WORKER, ("cover_letter",))
+    assert lease.correlation_id == response.headers["X-Correlation-ID"]
+    context = json.loads(model_prompt(lease))
+    assert context["source_document"]["version_id"] == version["version_id"]
+    assert context["demand"]["snapshot_id"] is None
+    assert context["demand"]["vacancy"]["fields"]["description"] == preview["description"]
+    queue.start(lease.authority)
+    result = queue.complete(lease.authority, canonical({
+        "kind": "cover_letter", "payload": {"text": "Черновик", "references": []}, "warnings": [],
+    }))
+    applied(client.put(f"/api/employer/{operation}/letter", json={
+        "result_id": result, "expected_revision": 0, "text": "Письмо после правки",
+    }))
+    [saved] = applied(client.get(path))["history"]
+    assert saved["demand_id"] is None and saved["letter"] == "Письмо после правки"
+    assert saved["vacancy"]["url"] == preview["url"]
+    assert applied(client.get(f"/api/employer/cover-letter/{operation}")) == saved
+    assert queue.claim(WORKER, ("cover_letter",)) is None
+
+
+def test_quick_letter_fallback_and_rolled_back_launch(workflow, monkeypatch):
+    client, queue, version, inputs = workflow
+
+    class MissingVacancy:
+        def open(self, request, timeout):
+            raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(hh, "build_opener", lambda *_: MissingVacancy())
+    url = "https://hh.ru/vacancy/4321"
+    unavailable = client.post("/api/employer/cover-letter/preview", json={"url": url})
+    assert unavailable.status_code == 422 and unavailable.json()["code"] == "VACANCY_URL_UNAVAILABLE"
+    assert "Вставьте текст вакансии" in unavailable.json()["message"]
+    path = f"/api/versions/{version['version_id']}/employer"
+    body = {"request_id": new_id(), "connection_id": inputs["connection_id"],
+            "vacancy": {"source": "text", "description": "Требуется Go.", "url": url}}
+
+    events = []
+    monkeypatch.setattr(execution_logging, "write_event", lambda event, **fields: events.append(event))
+    prepare = PostgresOperationCommands.prepare
+
+    def reject_after_preparing(self, operation):
+        prepare(self, operation)
+        raise ApplicationError("TEST_ROLLBACK", "Сбой сохранения.")
+
+    # Сбой пишущего адаптера после постановки имитирует откат внешней транзакции.
+    with monkeypatch.context() as patch:
+        patch.setattr(PostgresOperationCommands, "prepare", reject_after_preparing)
+        failed = client.post(f"{path}/cover-letter", json=body)
+        assert failed.json()["code"] == "TEST_ROLLBACK"
+        assert events == []
+        assert applied(client.get(path))["history"] == []
+        assert queue.claim(WORKER, ("cover_letter",)) is None
+
+    applied(client.post(f"{path}/cover-letter", json=body))
+    assert events == ["operation.queued"]
+    lease = queue.claim(WORKER, ("cover_letter",))
+    vacancy = json.loads(lease.snapshot_json)["demand"]["vacancy"]
+    assert (vacancy["source"], vacancy["fields"]["description"], vacancy["url"]) == ("text", "Требуется Go.", url)
 
 
 @pytest.mark.parametrize("reported", [False, True])

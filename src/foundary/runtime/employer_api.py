@@ -1,15 +1,16 @@
 """HTTP-контракт работы с работодателем в контексте принятого резюме."""
 
 import json
+from dataclasses import asdict
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from foundary.common import view_json
-from foundary.employer.application.follow_up import FollowUpInput, LetterInput
-from foundary.employer.domain.follow_up import MAX_LETTER, MAX_MESSAGE
+from foundary.common import ApplicationError, view_json
+from foundary.employer.application.follow_up import FollowUpInput, LetterInput, LetterVacancy
+from foundary.employer.domain.follow_up import COVER, MAX_LETTER, MAX_MESSAGE
 from foundary.runs.domain.execution import ERROR_MESSAGES
 
 
@@ -30,6 +31,33 @@ class LetterBody(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_LETTER)
 
 
+class VacancyLinkBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=2048)
+
+
+class LetterVacancyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["url", "text"]
+    description: str = Field(min_length=1, max_length=1_048_576)
+    url: str | None = Field(default=None, max_length=2048)
+    title: str | None = Field(default=None, max_length=2048)
+    employer: str | None = Field(default=None, max_length=2048)
+    key_skills: str | None = Field(default=None, max_length=1_048_576)
+    experience: str | None = Field(default=None, max_length=128)
+
+
+class QuickLetterBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: UUID
+    connection_id: UUID
+    vacancy: LetterVacancyBody
+
+
+def entry_view(row):
+    return {**row, "error_message": ERROR_MESSAGES.get(row["error_code"])}
+
+
 def employer_routes(services):
     router = APIRouter(prefix="/api")
 
@@ -40,9 +68,25 @@ def employer_routes(services):
     @router.get("/versions/{version_id}/employer")
     def history(version_id: UUID):
         rows = services.follow_up_reader.history(str(version_id))
-        for row in rows:
-            row["error_message"] = ERROR_MESSAGES.get(row["error_code"])
-        return json.loads(view_json({"history": rows}))
+        return json.loads(view_json({"history": [entry_view(row) for row in rows]}))
+
+    @router.post("/employer/cover-letter/preview")
+    def preview_vacancy(body: VacancyLinkBody):
+        return {"vacancy": asdict(services.start_follow_up.preview(body.url))}
+
+    @router.post("/versions/{version_id}/employer/cover-letter", status_code=201)
+    def quick_letter(version_id: UUID, body: QuickLetterBody):
+        operation = services.start_follow_up.quick_letter(
+            str(body.request_id), str(version_id), str(body.connection_id), LetterVacancy(**body.vacancy.model_dump()),
+        )
+        return {"operation_id": operation}
+
+    @router.get("/employer/cover-letter/{operation_id}")
+    def letter(operation_id: UUID):
+        row = services.follow_up_reader.entry(str(operation_id))
+        if row is None or row["kind"] != COVER:
+            raise ApplicationError("LETTER_NOT_FOUND", "Сопроводительное письмо не найдено.", 404)
+        return json.loads(view_json(entry_view(row)))
 
     @router.post("/versions/{version_id}/employer", status_code=201)
     def prepare(version_id: UUID, body: FollowUpBody):

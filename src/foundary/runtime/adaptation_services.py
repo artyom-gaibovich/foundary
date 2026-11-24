@@ -113,7 +113,7 @@ class PostgresAdaptationResults:
     def __init__(self, db):
         self.db = db
 
-    def options(self):
+    def options(self, demand_id=None):
         with self.db.connection() as conn:
             sources = conn.execute("""
                 SELECT v.version_id, v.accepted_at, i.gate, f.provenance->>'candidate_label' AS label,
@@ -126,11 +126,11 @@ class PostgresAdaptationResults:
                 """).fetchall()
             demand = conn.execute("""
                 SELECT s.snapshot_id,s.created_at,s.revision,s.workspace_id,body->>'mode' AS mode,
-                       COALESCE(NULLIF(body#>>'{input,filters,search_query}',''),
+                       COALESCE(body#>>'{selection,name}', NULLIF(body#>>'{input,filters,search_query}',''),
                                 body#>>'{vacancies,0,title}') AS label
                 FROM demand_snapshots s
-                ORDER BY s.created_at DESC, s.snapshot_id LIMIT 500
-                """).fetchall()
+                ORDER BY (s.snapshot_id IS NOT DISTINCT FROM %s::uuid) DESC, s.created_at DESC, s.snapshot_id LIMIT 500
+                """, (demand_id,)).fetchall()
         return {"sources": sources, "demand": demand}
 
     def base(self, operation_id, expected_revision):

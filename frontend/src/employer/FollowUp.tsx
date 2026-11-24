@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, post, running, useResource, type Connection, type OperationDetail } from '../resumes/model';
+import { originalVacancyLink, saveLetter, type VacancyCard } from './letter';
 import './employer.css';
 
 type Kind = 'cover_letter' | 'rejection_analysis';
 type Vacancy = { key: string; title: string | null };
 type Demand = { snapshot_id: string; label: string | null; created_at: string; vacancies: Vacancy[] };
 type Entry = {
-  operation_id: string; demand_id: string; kind: Kind; status: string; vacancy: Vacancy;
+  operation_id: string; demand_id: string | null; kind: Kind; status: string; vacancy: VacancyCard;
   created_at: string; model: string; result_id: string | null; message: string | null;
   error_message: string | null; letter: string | null; letter_revision: number;
   result: { text?: string; quotes?: string[]; gaps?: string[]; hypotheses?: { text: string; basis: string }[] } | null;
@@ -133,6 +134,7 @@ export function FollowUpPanel({ versionId, preferredDemand, preferredConnection,
     {history.value?.history.length === 0 && <p className="muted">Писем и анализов пока нет.</p>}
     {history.value?.history.map(entry => {
       const letter = entry.letter ?? entry.result?.text;
+      const link = originalVacancyLink(entry.vacancy.url);
       const current = editor?.id === entry.operation_id ? editor : undefined;
       const close = () => { edit(undefined); onDirty?.(false); };
       return <article key={entry.operation_id} className="employer-history">
@@ -143,8 +145,8 @@ export function FollowUpPanel({ versionId, preferredDemand, preferredConnection,
         {letter && (current ? <form onSubmit={event => {
           event.preventDefault();
           void action(async () => {
-            await api(`/api/employer/${entry.operation_id}/letter`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ result_id: entry.result_id, expected_revision: current.revision, text: current.text }) });
+            if (!entry.result_id) return;
+            await saveLetter(entry.operation_id, entry.result_id, current.revision, current.text);
             close();
           });
         }}>
@@ -166,7 +168,9 @@ export function FollowUpPanel({ versionId, preferredDemand, preferredConnection,
           {entry.status === 'failed' && <button type="button" disabled={pending} onClick={() => operate(entry, 'retry')}>Повторить</button>}
           {['queued', 'running', 'waiting_decision', 'failed'].includes(entry.status) && <button type="button" disabled={pending || Boolean(current)}
             onClick={() => operate(entry, 'cancel')}>Отменить операцию</button>}
-          <a href={'/demand?snapshot=' + entry.demand_id}>Снимок вакансии</a>
+          {entry.demand_id && <a href={'/demand?snapshot=' + entry.demand_id}>Снимок вакансии</a>}
+          {!entry.demand_id && <a href={'/cover-letter?operation=' + entry.operation_id}>Открыть письмо</a>}
+          {!entry.demand_id && link && <a href={link} target="_blank" rel="noopener noreferrer">Открыть вакансию</a>}
         </div>
       </article>;
     })}

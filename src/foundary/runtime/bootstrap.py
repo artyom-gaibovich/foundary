@@ -1,7 +1,9 @@
 """Корень сборки приложения: конкретные адаптеры подставляются только здесь."""
 
 from dataclasses import dataclass
+from functools import partial
 import os
+from collections.abc import Callable
 from foundary.runs.application.connections import (
     CheckConnectionUseCase, ConnectionAvailability, EditConnectionUseCase, FreezeConnectionUseCase,
     ReadConnectionsUseCase,
@@ -11,6 +13,7 @@ from foundary.runs.domain.model_result import SUPPORTED_KINDS
 from foundary.runs.infrastructure.connections import (
     PostgresConnectionReader, PostgresConnectionWriter, PostgresRunnerReader, PostgresRunnerWriter,
 )
+from foundary.runs.infrastructure.execution_logging import execution_transaction
 from foundary.runs.infrastructure.model_provider import OpenAIChatProvider
 from foundary.runs.infrastructure.vault import LocalCredentialVault
 from foundary.runs.infrastructure.worker import StageWorker
@@ -53,6 +56,11 @@ from foundary.runs.infrastructure.execution import (
 from foundary.runs.infrastructure.execution_read import PostgresOperationReader
 from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
 from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
+from foundary.demand.application.collection import VacancyCollectionWorker
+from foundary.demand.application.collection_extraction import DirectionExtraction
+from foundary.demand.infrastructure.collection_catalog import ClickHouseCollectionCatalog
+from foundary.demand.infrastructure.collection_hh import HhCollectionSource
+from foundary.demand.infrastructure.collection_store import PostgresCollectionStore
 from foundary.demand.application.vacancies import ReadVacanciesUseCase
 from foundary.demand.application.workspaces import DemandWorkspaces
 from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
@@ -116,6 +124,8 @@ class Services:
     read_file: ReadFileUseCase
     read_vacancies: ReadVacanciesUseCase
     demand: DemandWorkspaces
+    collection: PostgresCollectionStore
+    collection_connection: Callable
     read_unavailable: ReadUnavailableUseCase
     prepare_operation: PrepareOperationUseCase
     read_operations: ReadOperationsUseCase
@@ -145,6 +155,24 @@ def build_provider_worker(db, worker_id):
     return StageWorker(queue, worker_id, dict.fromkeys(SUPPORTED_KINDS, provider))
 
 
+def collection_connection(reader, connection_id):
+    connection = FreezeConnectionUseCase(reader).execute(connection_id)
+    if connection["adapter_type"] != PROVIDER:
+        raise ApplicationError("COLLECTION_CONNECTION_INVALID", "Выберите подключение OpenAI-compatible.")
+    return connection
+
+
+def build_collection_worker(db):
+    connections, _, provider = build_provider(db)
+    store = PostgresCollectionStore(db)
+    demand = DemandWorkspaces(ClickHouseVacancyReader(), HhVacancyReader(), PostgresDemandStore(db))
+    extraction = DirectionExtraction(store, demand.selection, demand.prompt,
+                                     partial(collection_connection, connections), provider.generate)
+    source = HhCollectionSource(os.environ.get("FOUNDARY_HH_COLLECTION_TOKEN_FILE"),
+                                os.environ.get("FOUNDARY_HH_COLLECTION_USER_AGENT"))
+    return VacancyCollectionWorker(store, source, ClickHouseCollectionCatalog(), extraction)
+
+
 def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
     connections, vault, provider = build_provider(db, master_key_path)
     connection_writer = PostgresConnectionWriter(db)
@@ -161,14 +189,16 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
     commands = PostgresOperationCommands(db, accept_design=accept_design, source_admission=require_reviewed_source,
                                          check_adaptation=adaptation_decisions.check)
     version_writer = PostgresVersionWriter(db)
-    vacancies = ClickHouseVacancyReader()
-    demand = DemandWorkspaces(vacancies, HhVacancyReader(), PostgresDemandStore(db))
+    collection = PostgresCollectionStore(db)
+    vacancies = ClickHouseVacancyReader(collection.sample_card_ids)
+    hh_vacancies = HhVacancyReader()
+    demand = DemandWorkspaces(vacancies, hh_vacancies, PostgresDemandStore(db))
     follow_up_reader = PostgresFollowUpReader(db)
 
     def employer_decision(conn, operation_id, decision):
         PostgresOperationCommands(Transaction(conn)).decide(operation_id, decision)
 
-    follow_up_writer = PostgresFollowUpWriter(db, persist_operation, employer_decision)
+    follow_up_writer = PostgresFollowUpWriter(partial(execution_transaction, db), persist_operation, employer_decision)
     browser = hh_browser if hh_browser is not None else HhBrowser(
         os.environ.get("FOUNDARY_HH_SESSION_FILE", "secrets/admin-runtime/hh_session.json"),
     )
@@ -177,7 +207,7 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
     return Services(
         follow_up_reader=follow_up_reader,
         start_follow_up=StartFollowUpUseCase(reader, settings, demand, ConnectedStageExecutor(freeze, availability),
-                                            follow_up_reader, follow_up_writer),
+                                            follow_up_reader, follow_up_writer, hh_vacancies),
         save_letter=SaveLetterUseCase(follow_up_writer),
         hh_browser=browser,
         publication_reader=publication_reader,
@@ -214,6 +244,8 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
         read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
         read_vacancies=ReadVacanciesUseCase(vacancies),
         demand=demand,
+        collection=collection,
+        collection_connection=partial(collection_connection, connections),
         read_unavailable=ReadUnavailableUseCase(run_reader),
         prepare_operation=PrepareOperationUseCase(
             commands, PostgresOperationPreparationReader(db, require_reviewed_source), availability,

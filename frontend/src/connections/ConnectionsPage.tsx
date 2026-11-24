@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ActionButton, ConfirmAction, Feedback, FormField, SelectField, StatusBadge } from '../ui/controls';
 import './connections.css';
 
 const provider = 'openai_compatible_chat';
@@ -50,9 +51,9 @@ async function request<T>(url: string, method = 'GET', body?: object, signal?: A
 
 function StatusPill({ state }: { state: Readiness }) {
   const unchecked = ['NOT_CHECKED', 'CHECK_EXPIRED'].includes(state.code);
-  return <span className={`connection-status ${unchecked ? 'unverified' : state.ready ? 'available' : 'unavailable'}`}>
+  return <StatusBadge tone={unchecked ? 'default' : state.ready ? 'success' : 'warning'}>
     {unchecked ? 'Требуется проверка' : state.ready ? 'Готово' : 'Недоступно'}
-  </span>;
+  </StatusBadge>;
 }
 
 export function ConnectionsPage() {
@@ -156,54 +157,42 @@ export function ConnectionsPage() {
   return <div className="connections-page">
     <header className="heading">
       <div><h1>Подключения</h1><p>Выбранная модель и адрес сохраняются в снимке запуска.</p></div>
-      <button disabled={Boolean(busy) || loading} onClick={() => { setLoading(true); void reload(); }}>Обновить статусы</button>
+      <ActionButton disabled={Boolean(busy) || loading} onClick={() => { setLoading(true); void reload(); }}>Обновить статусы</ActionButton>
     </header>
-    {loadError && <div className="notice error" role="alert">{loadError}</div>}
-    {loading && !data && <p role="status" className="notice">Загружаем подключения…</p>}
+    {loadError && <Feedback error retry={() => { setLoading(true); void reload(); }}>{loadError}</Feedback>}
+    {loading && !data && <Feedback>Загружаем подключения…</Feedback>}
     {data && <section className="connection-pane" aria-labelledby="connection-editor">
       <form onSubmit={save}>
         <div className="connection-editor-heading">
           <h2 ref={editor} id="connection-editor">{selected ? 'Настройки подключения' : 'Новое подключение'}</h2>
-          {selected && <button type="button" disabled={Boolean(busy)} onClick={() => open()}>Добавить подключение</button>}
+          {selected && <ActionButton disabled={Boolean(busy)} onClick={() => open()}>Добавить подключение</ActionButton>}
         </div>
         <fieldset disabled={Boolean(busy)}>
           <div className="connection-fields">
-            <label>Название
-              <input ref={nameInput} required value={draft.name} maxLength={140} placeholder="Например, основной провайдер"
-                onChange={event => setDraft({ ...draft, name: event.target.value })} />
-            </label>
-            <label>Тип исполнителя
-              <select disabled={Boolean(selected)} value={draft.adapter_type}
-                onChange={event => setDraft({ ...draft, adapter_type: event.target.value as Adapter, endpoint: '', key: '', clear: false })}>
-                <option value={provider}>Провайдер модели · OpenAI-compatible</option>
-                <option value={codex}>Codex runner на хосте</option>
-              </select>
-            </label>
+            <FormField label="Название" inputRef={nameInput} required value={draft.name} placeholder="Например, основной провайдер"
+              slotProps={{ htmlInput: { maxLength: 140 } }} onChange={event => setDraft({ ...draft, name: event.target.value })} />
+            <SelectField label="Тип исполнителя" disabled={Boolean(selected)} value={draft.adapter_type}
+              onChange={event => setDraft({ ...draft, adapter_type: event.target.value as Adapter, endpoint: '', key: '', clear: false })}>
+              <option value={provider}>Провайдер модели · OpenAI-compatible</option>
+              <option value={codex}>Codex runner на хосте</option>
+            </SelectField>
           </div>
-          <label>Модель
-            <input required value={draft.model} maxLength={160} list={useProvider ? undefined : 'connection-runner-models'}
-              placeholder="Идентификатор модели" autoCapitalize="none" spellCheck={false}
-              onChange={event => setDraft({ ...draft, model: event.target.value })} />
-          </label>
+          <FormField label="Модель" required value={draft.model} placeholder="Идентификатор модели"
+            slotProps={{ htmlInput: { maxLength: 160, list: useProvider ? undefined : 'connection-runner-models',
+              autoCapitalize: 'none', spellCheck: false } }} onChange={event => setDraft({ ...draft, model: event.target.value })} />
           <datalist id="connection-runner-models">{data.runner.models.map(model => <option key={model} value={model} />)}</datalist>
           {useProvider && <>
-            <label>Адрес API
-              <input required type="url" value={draft.endpoint} maxLength={2048} spellCheck={false}
-                placeholder="https://api.example.com/v1/chat/completions" aria-describedby="connection-endpoint-hint"
-                onChange={event => setDraft({ ...draft, endpoint: event.target.value })} />
-            </label>
-            <p id="connection-endpoint-hint" className="connection-hint">Укажите полный адрес Chat Completions, включая <code>/chat/completions</code>.</p>
-            <label>Новый ключ
-              <input type="password" autoComplete="new-password" value={draft.key} maxLength={4096}
-                disabled={draft.clear || !data.vault.available} aria-describedby="connection-key-hint"
-                placeholder={selected?.credential.configured ? 'Пустое поле сохраняет прежний ключ' : 'Введите ключ, если его требует провайдер'}
-                onChange={event => setDraft({ ...draft, key: event.target.value })} />
-            </label>
-            <p id="connection-key-hint" className="connection-hint">
-              {selected?.credential.configured
+            <FormField label="Адрес API" required type="url" value={draft.endpoint}
+              placeholder="https://api.example.com/v1/chat/completions" slotProps={{ htmlInput: { maxLength: 2048, spellCheck: false } }}
+              helperText={<>Укажите полный адрес Chat Completions, включая <code>/chat/completions</code>.</>}
+              onChange={event => setDraft({ ...draft, endpoint: event.target.value })} />
+            <FormField label="Новый ключ" type="password" autoComplete="new-password" value={draft.key}
+              slotProps={{ htmlInput: { maxLength: 4096 } }} disabled={draft.clear || !data.vault.available}
+              placeholder={selected?.credential.configured ? 'Пустое поле сохраняет прежний ключ' : 'Введите ключ, если его требует провайдер'}
+              helperText={selected?.credential.configured
                 ? <>Сохранён <strong>{selected.credential.mask}</strong>{selected.credential.updated_at && <> · {formatTime(selected.credential.updated_at)}</>}</>
                 : data.vault.available ? 'Ключ сохраняется в зашифрованном виде.' : 'Хранилище ключей закрыто. Проверьте файл master key.'}
-            </p>
+              onChange={event => setDraft({ ...draft, key: event.target.value })} />
             {selected?.credential.configured && <label className="connection-checkbox">
               <input type="checkbox" checked={draft.clear} onChange={event => setDraft({ ...draft, clear: event.target.checked, key: '' })} />
               Очистить сохранённый ключ
@@ -212,18 +201,16 @@ export function ConnectionsPage() {
           {!useProvider && <p className="connection-hint">Выполните <code>codex login</code> на хосте и запустите runner с выбранной моделью.</p>}
         </fieldset>
         <div className="connection-actions">
-          <button className="connection-primary" disabled={Boolean(busy)}>{busy === 'save' ? 'Сохраняем…' : 'Сохранить настройки'}</button>
-          {selected && <button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(true)}>Удалить подключение</button>}
+          <ActionButton type="submit" variant="contained" disabled={Boolean(busy)}>{busy === 'save' ? 'Сохраняем…' : 'Сохранить настройки'}</ActionButton>
+          {selected && <ActionButton disabled={Boolean(busy)} onClick={() => { setError(''); setConfirmDelete(true); }}>Удалить подключение</ActionButton>}
         </div>
-        {confirmDelete && <div className="connection-confirm">
-          <p>Удалить «{selected?.name}» и сохранённый ключ?</p>
-          <div className="connection-actions">
-            <button type="button" className="connection-delete" disabled={Boolean(busy)} onClick={() => void remove()}>Удалить</button>
-            <button type="button" disabled={Boolean(busy)} onClick={() => setConfirmDelete(false)}>Оставить</button>
-          </div>
-        </div>}
       </form>
-      {error && <p className="connection-feedback error" role="alert">{error}</p>}
+      {confirmDelete && <ConfirmAction title="Удалить подключение?" label="Удалить" danger pending={Boolean(busy)}
+        onClose={() => setConfirmDelete(false)} onConfirm={() => void remove()}>
+        <p>Будут удалены «{selected?.name}» и сохранённый ключ.</p>
+        {error && <Feedback error>{error}</Feedback>}
+      </ConfirmAction>}
+      {error && !confirmDelete && <p className="connection-feedback error" role="alert">{error}</p>}
       {notice && <p className="connection-feedback" role="status">{notice}</p>}
       <section className="connection-list" aria-labelledby="saved-connections">
         <h2 id="saved-connections">Сохранённые подключения</h2>
@@ -241,11 +228,11 @@ export function ConnectionsPage() {
             <div className="connection-row-controls">
               <StatusPill state={connection.readiness} />
               <div className="connection-actions">
-                <button disabled={Boolean(busy)} onClick={() => open(connection)} aria-label={`Настроить ${connection.name}`}>Настроить</button>
-                <button disabled={Boolean(busy)} onClick={() => void check(connection)}
+                <ActionButton disabled={Boolean(busy)} onClick={() => open(connection)} aria-label={`Настроить ${connection.name}`}>Настроить</ActionButton>
+                <ActionButton disabled={Boolean(busy)} onClick={() => void check(connection)}
                   aria-label={`Проверить готовность: ${connection.name}`}>
                   {busy === connection.connection_id ? 'Проверяем…' : 'Проверить готовность'}
-                </button>
+                </ActionButton>
               </div>
             </div>
           </li>)}

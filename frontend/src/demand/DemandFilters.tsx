@@ -1,5 +1,7 @@
-import { type FormEvent } from 'react';
-import { fieldLabels, type Field, type Form, type Source } from './model';
+import { type FormEvent, type ReactNode } from 'react';
+import { ActionButton, FormField, SelectField } from '../ui/controls';
+import { ExtractionPrompt } from './DemandCatalog';
+import { fieldLabels, maxSample, type Catalog, type Field, type Form, type Source } from './model';
 
 const experienceLabels = [
   ['noExperience', 'Без опыта'],
@@ -9,8 +11,9 @@ const experienceLabels = [
 ];
 const pointLabels = { id: 'hh-id вакансии', url: 'Ссылка на вакансию hh.ru', text: 'Текст вакансии' };
 
-export function DemandFilters({ form, update, loading, submit }: {
+export function DemandFilters({ form, update, loading, submit, submitDisabled, catalog, catalogStatus, settings }: {
   form: Form; update: (value: Partial<Form>) => void; loading: boolean; submit: (event: FormEvent) => void;
+  submitDisabled: boolean; catalog?: Catalog; catalogStatus?: ReactNode; settings?: ReactNode;
 }) {
   const niche = form.source === 'niche';
   const source = form.source === 'niche' ? 'id' : form.source;
@@ -25,11 +28,41 @@ export function DemandFilters({ form, update, loading, submit }: {
         <label><input type="radio" name="demand-mode" checked={niche} onChange={() => update({ source: 'niche', value: '', min_token_len: 3 })} />Ниша</label>
         <label><input type="radio" name="demand-mode" checked={!niche} onChange={() => update({ source: 'id', value: '', min_token_len: 2 })} />Одна вакансия</label>
       </div>
+      {niche && settings}
+      {structured && catalogStatus}
       {niche ? <div className="demand-filter-grid">
-        <label>Поисковый запрос<input value={form.search_query} maxLength={500} placeholder="Например, Go разработчик"
-          onChange={event => update({ search_query: event.target.value })} /></label>
-        <label>Предел выборки<input type="number" min={1} max={500} required value={form.limit || ''}
-          onChange={event => update({ limit: Number(event.target.value) })} /></label>
+        <FormField fullWidth label="Название и ключевые навыки" value={form.search_query} placeholder="Например, Go разработчик"
+          slotProps={{ htmlInput: { maxLength: 500 } }} onChange={event => update({ search_query: event.target.value })} />
+        <SelectField fullWidth label="Запрос сбора" value={form.collection_query}
+          onChange={event => update({ collection_query: event.target.value })}>
+          <option value="">Все запросы сбора</option>
+          {form.collection_query && !catalog?.collection_queries.includes(form.collection_query)
+            && <option value={form.collection_query}>{form.collection_query}</option>}
+          {catalog?.collection_queries.map(query => <option key={query} value={query}>{query}</option>)}
+        </SelectField>
+        <ExtractionPrompt value={form.prompt_id} prompts={catalog?.prompts ?? []} loading={loading}
+          update={prompt_id => update({ prompt_id })} />
+        <FormField fullWidth label="Период публикации, дней" type="number" value={form.publication_days ?? ''}
+          placeholder="За всё время" disabled={form.unknown_publication === 'only'}
+          slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: 1, max: 3650 } }}
+          onChange={event => update({ publication_days: event.target.value ? Number(event.target.value) : null })} />
+        <SelectField fullWidth label="Вакансии без даты" value={form.unknown_publication}
+          onChange={event => update({ unknown_publication: event.target.value as Form['unknown_publication'] })}>
+          <option value="include">Включить в выборку</option>
+          <option value="exclude">Исключить</option>
+          <option value="only">Только без даты</option>
+        </SelectField>
+        <div className="demand-sample-controls">
+          <SelectField fullWidth label="Объём выборки" value={form.limit === null ? 'all' : 'limited'}
+            onChange={event => update({ limit: event.target.value === 'all' ? null : 100 })}>
+            <option value="limited">Указать размер</option>
+            <option value="all">Все совпадения</option>
+          </SelectField>
+          {form.limit === null ? <p className="muted">До {catalog?.max_sample ?? maxSample} вакансий.</p>
+            : <FormField fullWidth label="Предел выборки" type="number" required value={form.limit || ''}
+              slotProps={{ htmlInput: { min: 1, max: catalog?.max_sample ?? maxSample } }}
+              onChange={event => update({ limit: Number(event.target.value) })} />}
+        </div>
         <fieldset className="demand-experience">
           <legend>Опыт <span className="muted">· любой без выбора</span></legend>
           <div className="demand-choices">{experienceLabels.map(([code, label]) =>
@@ -43,6 +76,8 @@ export function DemandFilters({ form, update, loading, submit }: {
           ? <textarea rows={5} maxLength={100000} required value={form.value} onChange={event => update({ value: event.target.value })} />
           : <input type={source === 'url' ? 'url' : 'text'} maxLength={2048} required value={form.value}
               onChange={event => update({ value: event.target.value })} />}</label>
+        {source === 'id' && <ExtractionPrompt value={form.prompt_id} prompts={catalog?.prompts ?? []} loading={loading}
+          update={prompt_id => update({ prompt_id })} />}
       </div>}
       <details>
         <summary>{niche ? 'Поля и параметры частот' : 'Поля и параметры разбора'}</summary>
@@ -53,15 +88,15 @@ export function DemandFilters({ form, update, loading, submit }: {
               onChange={() => update({ sources: toggle(form.sources, field) as Field[] })} />{fieldLabels[field]}</label>)}</div>
         </fieldset>}
         <div className="demand-filter-grid">
-          {niche && <label>Минимум вакансий на термин<input type="number" min={1} max={500} required value={form.min_df || ''}
+          {niche && <label>Минимум вакансий на термин<input type="number" min={1} max={maxSample} required value={form.min_df || ''}
             onChange={event => update({ min_df: Number(event.target.value) })} /></label>}
           <label>Минимальная длина слова<input type="number" min={1} max={40} required value={form.min_token_len || ''}
             onChange={event => update({ min_token_len: Number(event.target.value) })} /></label>
-          {structured && <label>ID промпта извлечения<input type="number" min={1} max={4294967295} placeholder="Последнее извлечение" value={form.prompt_id ?? ''}
-            onChange={event => update({ prompt_id: event.target.value ? Number(event.target.value) : null })} /></label>}
         </div>
       </details>
-      <button className="demand-primary" type="submit">{niche ? 'Рассчитать выборку' : 'Проверить вакансию'}</button>
+      <ActionButton type="submit" variant="contained" disabled={loading || submitDisabled}>
+        {niche ? 'Рассчитать выборку' : 'Проверить вакансию'}
+      </ActionButton>
     </fieldset>
   </form>;
 }

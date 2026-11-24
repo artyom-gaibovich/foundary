@@ -11,6 +11,7 @@ from foundary.runs.application.model_context import model_prompt, model_result, 
 from foundary.runs.domain.connection import provider_endpoint
 from foundary.runs.domain.execution import MAX_RESULT_BYTES
 from foundary.runs.domain.model_result import invalid_result
+from foundary.runtime_logging import provider_call
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -40,6 +41,9 @@ class OpenAIChatProvider:
         except ApplicationError as error:
             raise StageExecutionError(error.code) from None
 
+    def generate(self, connection, instructions, prompt):
+        return self._request(connection, instructions, prompt, self.timeout)
+
     def credential_for(self, connection):
         self.vault.ensure_available()
         sealed = self.connections.credential(connection["connection_id"], connection["endpoint"])
@@ -58,11 +62,16 @@ class OpenAIChatProvider:
         if key:
             headers["Authorization"] = f"Bearer {key}"
         request = Request(endpoint, data=canonical(payload).encode(), headers=headers, method="POST")
+        with provider_call("openai-compatible") as exchange:
+            return self._read_response(request, deadline, key, exchange)
+
+    def _read_response(self, request, deadline, key, exchange):
         try:
             with self.opener.open(request, timeout=min(self.timeout, max(0.1, deadline))) as response:
+                exchange.status = getattr(response, "status", None)
                 body = response.read(MAX_RESULT_BYTES + 1)
         except HTTPError as error:
-            status = error.code
+            status = exchange.status = error.code
             error.close()
             if status in {401, 403}:
                 raise ApplicationError("PROVIDER_UNAUTHORIZED", "Провайдер отклонил доступ. Проверьте ключ и права модели.", 403) from None

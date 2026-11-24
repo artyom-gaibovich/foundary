@@ -10,6 +10,7 @@ import signal
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -25,6 +26,7 @@ from foundary.runs.domain.model_result import SUPPORTED_KINDS
 from foundary.runs.infrastructure.model_provider import NoRedirect
 from foundary.runs.infrastructure.worker import StageWorker
 from foundary.runtime.runner_api import read_runner_token
+from foundary.runtime_logging import configure_runtime_logging, provider_event
 
 CHILD_ENVIRONMENT = {"HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "CODEX_HOME"}
 CODEX_SCHEMA = {
@@ -121,15 +123,21 @@ class CodexExecutor:
                    "-c", "agents.enabled=false", "-c", "mcp_servers={}", *flags,
                    "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check",
                    "--model", require_model(model), "--output-schema", str(schema), "--output-last-message", str(output), "-"]
+        started_at = monotonic()
         try:
             with subprocess.Popen(command, cwd=root, env=child_environment(), stdin=material,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) as process:
                 self._wait(process, stop, timeout)
         except OSError:
+            provider_event("codex", started_at, error_code="EXECUTOR_UNAVAILABLE")
             raise StageExecutionError("EXECUTOR_UNAVAILABLE") from None
+        except StageExecutionError as error:
+            provider_event("codex", started_at, error_code=error.code)
+            raise
+        else:
+            provider_event("codex", started_at)
 
     def _wait(self, process, stop, timeout):
-        from time import monotonic
         deadline = monotonic() + timeout
         while process.poll() is None:
             if stop.wait(0.15) or monotonic() >= deadline:
@@ -267,6 +275,7 @@ def main():
     try:
         models = tuple(dict.fromkeys(require_model(model) for model in args.model))
         read_runner_token(args.token_file)
+        configure_runtime_logging("codex-runner")
         worker_id = new_id()
         client = RunnerClient(args.url, args.token_file, worker_id)
         worker = StageWorker(client, worker_id, dict.fromkeys(SUPPORTED_KINDS, executor))

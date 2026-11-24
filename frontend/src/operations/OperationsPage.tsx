@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import type { GridColDef } from '@mui/x-data-grid';
+import { ActionButton, DetailPanel, Feedback, FilterField, FormField, StatusBadge, useCompact } from '../ui/controls';
+import { gridPageSize, RecordsTable } from '../ui/RecordsTable';
 import './operations.css';
 
 type Action = 'approve' | 'accept' | 'retry' | 'cancel';
@@ -38,6 +41,10 @@ const statuses: Record<string, string> = {
   succeeded: 'Завершено', failed: 'Ошибка', cancel_requested: 'Запрошена отмена',
   cancelled: 'Отменено', expired: 'Аренда истекла',
 };
+const statusTones: Partial<Record<string, 'success' | 'error' | 'info' | 'warning'>> = {
+  succeeded: 'success', failed: 'error', running: 'info', leased: 'info',
+  waiting_decision: 'warning', cancel_requested: 'warning',
+};
 const types: Record<string, string> = {
   adaptation: 'Адаптация резюме', resume_parse: 'Разбор резюме', resume_proposal: 'Черновик резюме',
   reviewed_resume_adaptation: 'Адаптация резюме',
@@ -54,7 +61,6 @@ const deliveryNames: Record<Acceptance['status'], string> = {
   failed: 'Версию не удалось сохранить', delivered: 'Версия сохранена',
 };
 const actionsOrdered: Action[] = ['accept', 'approve', 'retry', 'cancel'];
-const PAGE_SIZE = 25;
 const POLL_MS = 2000;
 
 function formatTime(value: string) {
@@ -70,7 +76,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return response.json();
 }
 
-function useResource<T>(url: string, revision: number, poll: boolean): State<T> {
+function useResource<T>(url: string, revision: number, poll: boolean, loader = request<T>): State<T> {
   const [state, setState] = useState<State<T>>({ url, loading: Boolean(url) });
   useEffect(() => {
     if (!url) return;
@@ -78,7 +84,7 @@ function useResource<T>(url: string, revision: number, poll: boolean): State<T> 
     let timer: number | undefined;
     async function load() {
       try {
-        const value = await request<T>(url, { signal: controller.signal });
+        const value = await loader(url, { signal: controller.signal });
         if (!controller.signal.aborted) setState({ url, loading: false, value });
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -90,12 +96,12 @@ function useResource<T>(url: string, revision: number, poll: boolean): State<T> 
     }
     void load();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [url, revision, poll]);
+  }, [url, revision, poll, loader]);
   return state.url === url ? state : { url, loading: Boolean(url) };
 }
 
 function Status({ value }: { value: string }) {
-  return <span className="operation-status" data-state={value}>{statuses[value] ?? value}</span>;
+  return <StatusBadge tone={statusTones[value]}>{statuses[value] ?? value}</StatusBadge>;
 }
 
 function OperationTime({ value }: { value: string }) {
@@ -210,8 +216,8 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
     {operation.design_session_id && <p><a href={`/profession-design?session=${operation.design_session_id}`}>Открыть разговор в сессии разработки</a></p>}
     {adaptation && <p><a href={`/adaptation?operation=${operation.operation_id}`}>Открыть план и сравнение</a></p>}
     {actions.length > 0 && <div className="operation-actions">
-      {actions.map(action => <button key={action} type="button" disabled={stale || submitting}
-        className={action === 'cancel' ? 'operation-danger' : 'operation-primary'}
+      {actions.map(action => <ActionButton key={action} type="button" disabled={stale || submitting}
+        color={action === 'cancel' ? 'error' : 'primary'}
         aria-expanded={form?.action === action} aria-controls={form ? 'operation-action' : undefined} onClick={() => {
           if (form?.action === action) {
             document.getElementById('operation-reason')?.focus();
@@ -219,20 +225,20 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
           }
           setError('');
           setForm({ action, reason: '', decisionId: crypto.randomUUID(), target: operation.decision_target });
-        }}>{actionNames[action]}</button>)}
+        }}>{actionNames[action]}</ActionButton>)}
     </div>}
     {form && <form id="operation-action" className="operation-form" onSubmit={submit}>
-      <label htmlFor="operation-reason">Причина действия «{actionNames[form.action]}»</label>
-      <textarea id="operation-reason" required maxLength={2000} rows={3} value={form.reason}
-        onChange={event => setForm({ ...form, reason: event.target.value })} />
+      <FormField id="operation-reason" label={`Причина действия «${actionNames[form.action]}»`}
+        required fullWidth multiline minRows={3} value={form.reason}
+        slotProps={{ htmlInput: { maxLength: 2000 } }} onChange={event => setForm({ ...form, reason: event.target.value })} />
       {!operation.actions.includes(form.action) && <p role="status">Состояние изменилось. Действие больше недоступно.</p>}
       {error && <p role="alert" className="operation-error">{error}</p>}
       <div className="operation-actions">
-        <button type="submit" className={form.action === 'cancel' ? 'operation-danger' : 'operation-primary'}
+        <ActionButton type="submit" variant="contained" color={form.action === 'cancel' ? 'error' : 'primary'}
           disabled={submitting || stale || !operation.actions.includes(form.action) || !form.reason.trim()}>
           {submitting ? 'Сохраняем…' : actionNames[form.action]}
-        </button>
-        <button type="button" disabled={submitting} onClick={() => setForm(undefined)}>Закрыть</button>
+        </ActionButton>
+        <ActionButton type="button" disabled={submitting} onClick={() => setForm(undefined)}>Закрыть форму</ActionButton>
       </div>
     </form>}
     <Stages operation={operation} />
@@ -255,48 +261,90 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
 
 export function OperationsPage() {
   const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('operation') ?? '');
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState({ page: 0, pageSize: gridPageSize });
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
   const [revision, setRevision] = useState(0);
-  const list = useResource<{ operations: Summary[] }>(`/api/operations?limit=${PAGE_SIZE + 1}&offset=${page * PAGE_SIZE}`, revision, true);
-  const items = list.value?.operations.slice(0, PAGE_SIZE) ?? [];
-  const current = selected || items[0]?.operation_id;
-  const detail = useResource<Operation>(current ? `/api/operations/${encodeURIComponent(current)}` : '', revision, true);
+  const compact = useCompact();
+  const list = useResource<{ operations: Summary[] }>(
+    `/api/operations?limit=${gridPageSize + 1}&offset=${page.page * gridPageSize}&search=${encodeURIComponent(search)}`,
+    revision, !search, loadOperations,
+  );
+  const items = list.value?.operations.slice(0, gridPageSize) ?? [];
+  const detail = useResource<Operation>(selected ? `/api/operations/${encodeURIComponent(selected)}` : '', revision, true);
   const refresh = () => setRevision(value => value + 1);
 
-  function select(value: string) {
+  function showOperation(value: string) {
     const url = new URL(location.href);
-    url.searchParams.set('operation', value);
+    if (value) url.searchParams.set('operation', value);
+    else url.searchParams.delete('operation');
     history.replaceState(null, '', url);
     setSelected(value);
   }
 
+  const columns = useMemo<GridColDef<Summary>[]>(() => [
+    {
+      field: 'operation_type', headerName: 'Операция', flex: 2, minWidth: 140, sortable: false,
+      renderCell: ({ row, tabIndex }) => <ActionButton variant="text" size="small" tabIndex={tabIndex}
+        className="operation-table-link" onClick={() => showOperation(row.operation_id)}>
+        <span><strong>{types[row.operation_type] ?? row.operation_type}</strong>
+          <small>{row.stage_title ?? row.reason}</small></span>
+      </ActionButton>,
+    },
+    { field: 'status', headerName: 'Состояние', flex: 1, minWidth: 115, sortable: false, renderCell: ({ row }) => <Status value={row.status} /> },
+    { field: 'created_at', headerName: 'Создано', width: 178, sortable: false, renderCell: ({ row }) => <OperationTime value={row.created_at} /> },
+  ], []);
+
+  function submitSearch(event: FormEvent) {
+    event.preventDefault();
+    setPage({ page: 0, pageSize: gridPageSize });
+    setSearch(query.trim().toLocaleLowerCase('ru'));
+  }
+
   return <div className="operations-page">
-    <div className="heading operations-heading"><h1>Операции</h1><button onClick={refresh}>Обновить</button></div>
-    {list.loading && <div className="notice" role="status">Загружаем операции…</div>}
-    {list.error && <div className="notice error" role="alert">{list.error} <button onClick={refresh}>Повторить загрузку</button></div>}
-    {!list.loading && !list.error && !items.length && !current && (
-      <div className="operations-empty"><h2>Пока нет операций</h2><p>Здесь появятся этапы и решения после запуска работы с резюме или направлением.</p></div>
-    )}
-    {(items.length > 0 || current) && <div className="operations-layout">
-      <nav aria-label="Сохранённые операции" className="operations-list">
-        <ul>{items.map(item => <li key={item.operation_id}>
-          <button type="button" aria-current={current === item.operation_id ? 'true' : undefined} onClick={() => select(item.operation_id)}>
-            <strong>{types[item.operation_type] ?? item.operation_type}</strong>
-            <span>{item.stage_title ?? item.reason}</span>
-            <div className="operation-line"><Status value={item.status} /><OperationTime value={item.created_at} /></div>
-          </button>
-        </li>)}</ul>
-        {(page > 0 || (list.value?.operations.length ?? 0) > PAGE_SIZE) && <div className="operation-pagination">
-          <button type="button" onClick={() => setPage(value => value - 1)} disabled={page === 0}>Назад</button>
-          <button type="button" onClick={() => setPage(value => value + 1)}
-            disabled={(list.value?.operations.length ?? 0) <= PAGE_SIZE}>Далее</button>
-        </div>}
-      </nav>
-      <div className="operation-content">
-        {detail.loading && <p className="notice" role="status">Загружаем этапы…</p>}
-        {detail.error && <div className="notice error" role="alert">{detail.error} <button onClick={refresh}>Повторить загрузку</button></div>}
-        {detail.value && <OperationDetails key={detail.value.operation_id} operation={detail.value} refresh={refresh} stale={Boolean(detail.error)} />}
-      </div>
-    </div>}
+    <div className="heading operations-heading"><h1>Операции</h1><ActionButton onClick={refresh}>Обновить</ActionButton></div>
+    <form className="ui-table-toolbar" onSubmit={submitSearch}>
+      <FilterField label="Поиск операций" value={query} onChange={setQuery} />
+      <ActionButton type="submit">Найти</ActionButton>
+      {search && <ActionButton variant="text" onClick={() => {
+        setQuery(''); setSearch(''); setPage({ page: 0, pageSize: gridPageSize });
+      }}>Сбросить поиск</ActionButton>}
+    </form>
+    {list.error && <Feedback error retry={refresh}>{list.error}</Feedback>}
+    <RecordsTable label="Сохранённые операции" rows={items} columns={columns} getRowId={row => row.operation_id}
+      loading={list.loading} columnVisibilityModel={{ created_at: !compact }}
+      paginationMode="server" rowCount={-1} paginationMeta={{ hasNextPage: (list.value?.operations.length ?? 0) > gridPageSize }}
+      paginationModel={page} onPaginationModelChange={setPage}
+      emptyMessage={list.error ? 'Список операций недоступен.' : search ? 'Операции по этому запросу не найдены.' : 'Пока нет операций.'} />
+    <DetailPanel open={Boolean(selected)} title="Детали операции" onClose={() => showOperation('')}>
+      {detail.loading && <Feedback>Загружаем этапы…</Feedback>}
+      {detail.error && <Feedback error retry={refresh}>{detail.error}</Feedback>}
+      {detail.value && <OperationDetails key={detail.value.operation_id} operation={detail.value} refresh={refresh} stale={Boolean(detail.error)} />}
+    </DetailPanel>
   </div>;
+}
+
+async function loadOperations(resource: string, options?: RequestInit): Promise<{ operations: Summary[] }> {
+  const url = new URL(resource, location.origin);
+  const search = url.searchParams.get('search') ?? '';
+  const offset = Number(url.searchParams.get('offset'));
+  const limit = Number(url.searchParams.get('limit'));
+  url.searchParams.delete('search');
+  if (!search) return request(url.pathname + url.search, options);
+
+  const batchSize = 100;
+  const matches: Summary[] = [];
+  for (let cursor = 0; ; cursor += batchSize) {
+    const { operations } = await request<{ operations: Summary[] }>(
+      `${url.pathname}?limit=${batchSize}&offset=${cursor}`, options,
+    );
+    for (const item of operations) {
+      if ([item.operation_id, types[item.operation_type] ?? item.operation_type, item.reason,
+        item.stage_title, statuses[item.status] ?? item.status].some(value => value?.toLocaleLowerCase('ru').includes(search))) {
+        matches.push(item);
+        if (matches.length === offset + limit) return { operations: matches.slice(offset) };
+      }
+    }
+    if (operations.length < batchSize) return { operations: matches.slice(offset) };
+  }
 }

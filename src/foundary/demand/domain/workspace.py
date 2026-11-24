@@ -7,6 +7,7 @@ from foundary.demand.domain.frequency import analyze_skills, analyze_words, buil
 
 FIELD_PRIORITY = {"key_skills": 4, "requirements": 3, "nice_to_have": 2, "responsibilities": 1}
 SOURCES = (*FIELD_PRIORITY, "description")
+MAX_SAMPLE = 1500
 
 
 @dataclass(frozen=True)
@@ -14,7 +15,11 @@ class VacancyFilters:
     search_query: str = ""
     experience: tuple[str, ...] = ()
     prompt_id: int | None = None
-    limit: int = 100
+    limit: int | None = 100
+    collection_query: str = ""
+    publication_days: int | None = 30
+    unknown_publication: str = "include"
+    collection_run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -33,7 +38,8 @@ class DemandInput:
 
 
 def vacancy_record(source, key, vacancy_id, title, employer, url, fields, *,
-                   extraction=None, updated_at=None, experience=None, search_query=None):
+                   extraction=None, updated_at=None, experience=None, search_query=None,
+                   published_at=None, archived=None):
     values = {name: fields.get(name) for name in SOURCES}
     availability = [name for name, value in values.items() if value and value.strip()]
     if source != "clickhouse":
@@ -44,11 +50,14 @@ def vacancy_record(source, key, vacancy_id, title, employer, url, fields, *,
         quality = "complete"
     else:
         quality = "partial"
-    return {
+    record = {
         "key": key, "source": source, "vacancy_id": vacancy_id, "title": title, "employer": employer,
         "url": url, "updated_at": updated_at, "search_query": search_query, "experience": experience,
         "fields": values, "quality": quality, "available_fields": availability, "extraction": extraction,
     }
+    if source == "clickhouse":
+        record.update(published_at=published_at, archived=archived)
+    return record
 
 
 def calculate(vacancies, excluded, deselected, options: FrequencyOptions, *, point=False):

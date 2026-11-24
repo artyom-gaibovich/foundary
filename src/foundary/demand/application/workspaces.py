@@ -4,11 +4,13 @@ from dataclasses import asdict, replace
 from typing import Protocol
 
 from foundary.common import ApplicationError, checksum, new_id
-from foundary.demand.domain.workspace import DemandInput, FrequencyOptions, VacancyFilters, calculate, vacancy_record
+from foundary.demand.domain.workspace import MAX_SAMPLE, DemandInput, FrequencyOptions, VacancyFilters, calculate, vacancy_record
 
 
 class SampleReader(Protocol):
     def sample(self, filters: VacancyFilters, *, vacancy_id: str | None = None) -> tuple[list[dict], int]: ...
+    def catalog(self) -> dict: ...
+    def prompt(self, prompt_id: int) -> dict | None: ...
 
 
 class UrlVacancyReader(Protocol):
@@ -17,9 +19,13 @@ class UrlVacancyReader(Protocol):
 
 class DemandStore(Protocol):
     def read(self, workspace_id: str) -> dict: ...
-    def write(self, workspace_id: str, expected_revision: int, body: dict) -> dict: ...
+    def write(self, workspace_id: str, expected_revision: int, body: dict, *, selection_revision: int | None = None) -> dict: ...
     def freeze(self, workspace_id: str, revision: int, snapshot_id: str, body: dict, digest: str) -> dict: ...
     def snapshot(self, snapshot_id: str) -> dict: ...
+    def snapshots(self, workspace_id: str) -> list[dict]: ...
+    def selections(self) -> list[dict]: ...
+    def selection(self, selection_id: str) -> dict: ...
+    def save_selection(self, selection_id: str, name: str, revision: int, body: dict) -> dict: ...
 
 
 class DemandWorkspaces:
@@ -31,10 +37,48 @@ class DemandWorkspaces:
     def read(self, workspace_id):
         return self.store.read(workspace_id)
 
-    def sample(self, value: DemandInput, workspace_id=None, revision=0):
-        old = self._revision(workspace_id, revision)["body"] if workspace_id else {}
+    def catalog(self):
+        return {**self.vacancies.catalog(), "max_sample": MAX_SAMPLE}
+
+    def prompt(self, prompt_id):
+        prompt = self.vacancies.prompt(prompt_id)
+        if prompt is None:
+            raise ApplicationError("DEMAND_PROMPT_NOT_FOUND", "Промпт извлечения не найден.", 404)
+        return prompt
+
+    def selections(self):
+        return self.store.selections()
+
+    def selection(self, selection_id):
+        return self.store.selection(selection_id)
+
+    def save_selection(self, name, value: DemandInput, selection_id=None, revision=0, *, auto_extract=False):
+        name = name.strip()
+        if not name or len(name) > 100 or "\x00" in name:
+            raise ApplicationError("DEMAND_SELECTION_NAME_INVALID", "Введите имя настройки отбора до 100 символов.")
+        if auto_extract and value.filters.prompt_id is None:
+            raise ApplicationError("COLLECTION_PROMPT_REQUIRED", "Выберите промпт для авторазбора.")
+        return self.store.save_selection(selection_id or new_id(), name, revision, {**asdict(value), "auto_extract": auto_extract})
+
+    def sample_selection(self, selection_id, selection_revision, workspace_revision):
+        selection = self.selection(selection_id)
+        if selection["revision"] != selection_revision:
+            raise ApplicationError("DEMAND_SELECTION_CONFLICT",
+                                   "Настройки отбора уже изменились. Откройте актуальную редакцию.", 409)
+        settings = selection["body"]
+        value = DemandInput(VacancyFilters(**settings["filters"]), FrequencyOptions(**settings["frequency"]))
+        return self.sample(value, selection_id, workspace_revision, selection=selection)
+
+    def sample(self, value: DemandInput, workspace_id=None, revision=0, *, selection=None):
+        old = self._revision(workspace_id, revision)["body"] if revision else {}
+        if workspace_id and not selection and old.get("selection"):
+            raise ApplicationError("DEMAND_SELECTION_REQUIRED", "Пересчитайте выборку из сохранённых настроек.", 409)
         if value.source == "niche":
             rows, matched = self.vacancies.sample(value.filters)
+            if value.filters.limit is None and matched > MAX_SAMPLE:
+                raise ApplicationError("DEMAND_SAMPLE_TOO_LARGE",
+                                       f"Найдено {matched} вакансий. Предел расчёта {MAX_SAMPLE}. "
+                                       "Уточните фильтры или укажите ограниченный размер выборки.")
         else:
             rows, matched = [self._point(value)], 1
             value = replace(value, frequency=replace(value.frequency, min_df=1))
@@ -43,7 +87,8 @@ class DemandWorkspaces:
                 value = replace(value, value=rows[0]["url"] or value.value,
                                 frequency=replace(value.frequency, sources=sources))
 
-        excluded = old.get("excluded_vacancies", []) if value.source == "niche" else []
+        current_keys = {row["key"] for row in rows}
+        excluded = sorted(current_keys.intersection(old.get("excluded_vacancies", []))) if value.source == "niche" else []
         deselected = old.get("deselected_terms", [])
         data = {
             "format_version": "1.0",
@@ -55,6 +100,9 @@ class DemandWorkspaces:
             "deselected_terms": deselected,
             **calculate(rows, set(excluded), set(deselected), value.frequency, point=value.source != "niche"),
         }
+        if selection:
+            data["selection"] = {"id": workspace_id, "name": selection["name"], "revision": selection["revision"]}
+            return self.store.write(workspace_id, revision, data, selection_revision=selection["revision"])
         return self.store.write(workspace_id or new_id(), revision, data)
 
     def _point(self, value):
@@ -68,11 +116,18 @@ class DemandWorkspaces:
         return vacancy_record("text", "text", None, None, None, None, {"description": value.value})
 
     def exclude(self, workspace_id, revision, key, included):
+        return self.set_vacancy_participation(workspace_id, revision, (key,), included)
+
+    def set_vacancy_participation(self, workspace_id, revision, keys, included):
         data = self._revision(workspace_id, revision)["body"]
-        if data["mode"] != "niche" or key not in {row["key"] for row in data["vacancies"]}:
+        vacancy_keys = set(keys)
+        if data["mode"] != "niche" or not vacancy_keys <= {row["key"] for row in data["vacancies"]}:
             raise ApplicationError("VACANCY_NOT_FOUND", "Вакансия отсутствует в нишевой выборке.", 404)
         excluded = set(data["excluded_vacancies"])
-        (excluded.discard if included else excluded.add)(key)
+        if included:
+            excluded.difference_update(vacancy_keys)
+        else:
+            excluded.update(vacancy_keys)
         options = FrequencyOptions(**data["input"]["frequency"])
         data.update(excluded_vacancies=sorted(excluded),
                     **calculate(data["vacancies"], excluded, set(data["deselected_terms"]), options))
@@ -100,6 +155,9 @@ class DemandWorkspaces:
 
     def snapshot(self, snapshot_id):
         return self.store.snapshot(snapshot_id)
+
+    def snapshots(self, workspace_id):
+        return self.store.snapshots(workspace_id)
 
     def _revision(self, workspace_id, revision):
         workspace = self.read(workspace_id)
