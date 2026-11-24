@@ -21,19 +21,35 @@ MONTH_NAMES = (
     ("октябрь", "октября", "oct", "october"), ("ноябрь", "ноября", "nov", "november"),
     ("декабрь", "декабря", "dec", "december"),
 )
+MONTH_NUMBERS = {form: number for number, names in enumerate(MONTH_NAMES, 1)
+                 for name in names for form in (name, name[:3])}
+PRESENT_MONTH = ("по настоящее время", "по н.в.", "настоящее время", "present", "current")
 
 
-def invalid_parse():
-    return ApplicationError("EXECUTOR_RESPONSE_INVALID", "Ответ исполнителя содержит сведения без подтверждения в источнике или нарушает структуру.")
+def invalid_parse(reason="structure"):
+    return ApplicationError(
+        "EXECUTOR_RESPONSE_INVALID",
+        "Ответ исполнителя содержит сведения без подтверждения в источнике или нарушает структуру.",
+        details=({"resume_parse_failure": reason},),
+    )
 
 
-def require_answer(condition):
+def require_answer(condition, reason="structure"):
     if not condition:
-        raise invalid_parse()
+        raise invalid_parse(reason)
 
 
 def normalize(text):
     return " ".join(text.casefold().split())
+
+
+def source_span(text, quote):
+    start = text.find(quote)
+    if start >= 0:
+        return start, quote
+    pattern = r"\s+".join(re.escape(part) for part in quote.split())
+    match = re.search(pattern, text)
+    return (match.start(), match.group()) if match else None
 
 
 def includes(text, item):
@@ -42,7 +58,7 @@ def includes(text, item):
 
 def date_in_source(value, source):
     if value == "present":
-        return any(includes(source, phrase) for phrase in ("по настоящее время", "по н.в.", "настоящее время", "present", "current"))
+        return any(includes(source, phrase) for phrase in PRESENT_MONTH)
     if not re.fullmatch(r"\d{4}-\d{2}(?:-\d{2})?", value):
         return False
     year, month, *days = value.split("-")
@@ -57,6 +73,25 @@ def date_in_source(value, source):
         return True
     names = "|".join(MONTH_NAMES[month_number - 1])
     return bool(re.search(r"\b(?:" + names + r")\.? " + year + r"\b", source))
+
+
+def canonical_month(value):
+    if not isinstance(value, str):
+        return None
+    text = normalize(value)
+    if text in PRESENT_MONTH or re.fullmatch(r"(?:по )?н\.\s*в\.?", text):
+        return "present"
+    if match := re.fullmatch(r"(\d{4})[-/.](\d{1,2})", text):
+        year, month = map(int, match.groups())
+    elif match := re.fullmatch(r"(\d{1,2})[-/.](\d{4})", text):
+        month, year = map(int, match.groups())
+    elif match := re.fullmatch(r"([a-zа-яё]+)\.? (\d{4})(?: г\.?)?", text):
+        month, year = MONTH_NUMBERS.get(match[1], 0), int(match[2])
+    else:
+        return None
+    if 1 <= month <= 12 and year > 0:
+        return f"{year:04d}-{month:02d}"
+    return None
 
 
 def supported_value(value, field_type, quotes):
@@ -106,6 +141,30 @@ def gaps(definition, document):
     return result
 
 
+def retain_grounded_entities(document, definition):
+    entities = document["entities"]
+    link_fields = {kind: {field["key"]: field["type"] for field in schema["fields"] if field["type"] in LINK_TYPES}
+                   for kind, schema in definition["types"].items()}
+    parents = {child: entity["id"] for entity in entities
+               for key, kind in link_fields[entity["type"]].items() if kind == "children"
+               for child in entity["values"].get(key, [])}
+    retained = {entity["id"] for entity in entities if entity["source_refs"]}
+    require_answer(bool(retained) or not entities, "evidence")
+
+    for entity_id in tuple(retained):
+        parent = parents.get(entity_id)
+        while parent is not None and parent not in retained:
+            retained.add(parent)
+            parent = parents.get(parent)
+
+    document["entities"] = [entity for entity in entities if entity["id"] in retained]
+    for entity in document["entities"]:
+        for key in link_fields[entity["type"]].keys() & entity["values"].keys():
+            entity["values"][key] = [entry for entry in entity["values"][key] if entry in retained]
+    for key, entries in document["sections"].items():
+        document["sections"][key] = [entry for entry in entries if entry in retained]
+
+
 def parse_resume(payload, definition, source_id, provenance, text):
     draft = payload["document"]
     require_answer(set(draft) == {"sections", "entities"} and isinstance(draft["sections"], dict)
@@ -124,9 +183,8 @@ def parse_resume(payload, definition, source_id, provenance, text):
         require_answer(set(citation) == {"entity_id", "field", "quote"} and isinstance(citation["entity_id"], str)
                        and citation["entity_id"] in identities and isinstance(citation["field"], str)
                        and isinstance(citation["quote"], str) and 0 < len(citation["quote"].strip()) <= 4000)
-        start = text.find(citation["quote"])
-        require_answer(start >= 0)
-        citations.setdefault((citation["entity_id"], citation["field"]), []).append((start, citation["quote"]))
+        span = source_span(text, citation["quote"])
+        citations.setdefault((citation["entity_id"], citation["field"]), []).append(span)
 
     document = {
         "format_version": "1.0", "document_id": new_id(), "version_id": new_id(),
@@ -141,6 +199,7 @@ def parse_resume(payload, definition, source_id, provenance, text):
         document["sections"][key] = translate_links(draft["sections"].get(key, []), identities)
 
     source_ids = {}
+    unresolved = []
     for entity in entities:
         values, refs = {}, []
         fields = {field["key"]: field for field in definition["types"][entity["type"]]["fields"]}
@@ -150,9 +209,13 @@ def parse_resume(payload, definition, source_id, provenance, text):
             if field["type"] in LINK_TYPES:
                 values[key] = translate_links(value, identities)
                 continue
-            evidence = citations.pop((entity["id"], key), [])
-            require_answer(supported_value(value, field["type"], [quote for _, quote in evidence]))
-            values[key] = value
+            evidence = [span for span in citations.pop((entity["id"], key), []) if span is not None]
+            parsed_value = canonical_month(value) if field["type"] == "month" else value
+            if not evidence or (field["type"] == "month" and parsed_value is None):
+                unresolved.append(f"Что указать в поле «{field['label']}»?")
+                continue
+            require_answer(supported_value(value, field["type"], [quote for _, quote in evidence]), "evidence")
+            values[key] = parsed_value
             for start, quote in evidence:
                 locator = f"chars:{start}:{start + len(quote)};field:{key}"
                 if locator not in source_ids:
@@ -161,12 +224,16 @@ def parse_resume(payload, definition, source_id, provenance, text):
                                                 "artifact_ref": source_id, "locator": locator})
                 if source_ids[locator] not in refs:
                     refs.append(source_ids[locator])
-        # Запись с одними связями допустима как владелец подтверждённых записей.
-        require_answer(bool(refs) or any(values.get(field["key"]) for field in fields.values() if field["type"] == "children"))
         document["entities"].append({"id": identities[entity["id"]], "type": entity["type"], "values": values,
                                      "source_refs": refs})
     require_answer(not citations)
-    validate_document(definition, document, allow_missing=True)
+    try:
+        validate_document(definition, document, allow_missing=True)
+    except ApplicationError as error:
+        if error.code != "DOCUMENT_INVALID":
+            raise
+        raise invalid_parse() from error
+    retain_grounded_entities(document, definition)
     questions = tuple(payload["questions"])
     require_answer(len(questions) <= 100 and all(question.strip() and len(question) <= 1000 and "\x00" not in question for question in questions))
-    return ParsedResume(document, questions)
+    return ParsedResume(document, tuple(dict.fromkeys((*unresolved, *questions)))[:100])

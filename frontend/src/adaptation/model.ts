@@ -45,7 +45,7 @@ export type Adaptation = {
   acceptance: { status: string; version_id?: string; error_message?: string } | null;
 };
 export type Context = { snapshot: { body: { source_document: ResumeBody; definition: Definition & { bindings: Record<string, string> };
-  demand: { snapshot_id: string }; adaptation: { target: { role?: string; grade?: string } } } } };
+  demand: { snapshot_id: string }; executor?: { connection_id: string }; adaptation: { target: { role?: string; grade?: string } } } } };
 
 export const profiles = { balance: 'Сбалансированная подача', techie: 'Технический акцент', monster: 'Плотная подача' };
 export const policies = { honest: 'Honest · Подтверждённый опыт', augment: 'Augment · Уточнение опыта', overreach: 'Overreach · Помеченные дополнения' };

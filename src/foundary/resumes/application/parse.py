@@ -20,6 +20,12 @@ PARSE_INSTRUCTIONS = (
     "Копируй формулировки из текста. Для чисел и дат сохраняй исходный смысл и тип поля. "
     "Questions — массив коротких вопросов оператору на русском языке."
 )
+REPARSE_INSTRUCTIONS = (
+    " В source_document.review замечания к предыдущему разбору. Проверь спорные поля по исходному тексту. "
+    "Если подтверждение есть, верни значение и точную цитату. Если сведений нет, оставь вопрос оператору. "
+    "Если замечание касается навыков, убери только повторные записи об одном и том же навыке. "
+    "Сохрани остальные подтверждённые сведения."
+)
 
 
 class ReviewSettings(Protocol):
@@ -37,6 +43,10 @@ class ImportOperations(Protocol):
 
 class SourceDetails(Protocol):
     def get(self, artifact_id: str) -> dict: ...
+
+
+class ReviewDrafts(Protocol):
+    def draft(self, draft_id: str) -> dict: ...
 
 
 def import_operation(operation_id, operation_kind, contract, executor, stage, definition, rules, document, files, reason):
@@ -62,11 +72,14 @@ class ParseResumeInput:
     structure_revision_id: str
     connection_id: str
     request_id: str
+    review_draft_id: str | None = None
 
 
 class ParseResumeUseCase:
-    def __init__(self, sources: SourceDetails, settings: ReviewSettings, executor: ImportExecutor, operations: ImportOperations):
+    def __init__(self, sources: SourceDetails, settings: ReviewSettings, executor: ImportExecutor,
+                 operations: ImportOperations, drafts: ReviewDrafts):
         self.sources, self.settings, self.executor, self.operations = sources, settings, executor, operations
+        self.drafts = drafts
 
     def execute(self, value: ParseResumeInput) -> str:
         source = self.sources.get(value.source_id)
@@ -76,13 +89,35 @@ class ParseResumeUseCase:
         provenance = source["provenance"]
         definition, rules = self.settings.definition_and_rules(value.profession_id, value.structure_revision_id,
                                                                provenance["target"])
+        document = {"text": extraction["text"]}
+        instructions = PARSE_INSTRUCTIONS
+        if value.review_draft_id:
+            draft = self.drafts.draft(value.review_draft_id)
+            if (str(draft["source_artifact_id"]) != value.source_id
+                    or draft["definition"]["revision_id"] != value.structure_revision_id):
+                raise ApplicationError("RESUME_REVIEW_MISMATCH", "Черновик относится к другому исходнику или редакции структуры.", 409)
+            entities = {item["id"]: item for item in draft["document"]["entities"]}
+            findings = []
+            for entry in draft["reports"]["deterministic"]["body"]["findings"]:
+                if entry["severity"] not in {"fail", "weak"}:
+                    continue
+                record = entities.get(entry["entity_id"], {})
+                record_values = record.get("values", {})
+                label = next((record_values[key][:200] for key in ("name", "title", "company", "position")
+                              if isinstance(record_values.get(key), str) and record_values[key]), None)
+                findings.append({"note": entry["message"], "path": entry["path"],
+                                 "record_type": record.get("type"), "record_label": label})
+                if len(findings) == 25:
+                    break
+            document["review"] = {"draft_id": value.review_draft_id, "findings": findings}
+            instructions += REPARSE_INSTRUCTIONS
         executor = self.executor.freeze(value.connection_id, PARSE_KIND)
         files = [{**{key: source[key] for key in ("original_name", "media_type", "byte_size", "checksum", "provenance")},
                   "artifact_id": value.source_id, "parser": extraction["parser"], "missing_pages": extraction["missing_pages"]}]
         stage = StageDefinition(PARSE_KIND, "Семантический разбор резюме",
-                                canonical({"contract": PARSE_CONTRACT, "instructions": PARSE_INSTRUCTIONS}), "report")
+                                canonical({"contract": PARSE_CONTRACT, "instructions": instructions}), "report")
         snapshot, operation = import_operation(
             value.request_id, PARSE_OPERATION, PARSE_CONTRACT, executor, stage, definition, rules,
-            {"text": extraction["text"]}, files, "Разбор исходного резюме",
+            document, files, "Повторный разбор по замечаниям" if value.review_draft_id else "Разбор исходного резюме",
         )
         return self.operations.launch(value.source_id, None, snapshot, operation)

@@ -58,6 +58,12 @@ from foundary.demand.application.workspaces import DemandWorkspaces
 from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
 from foundary.demand.infrastructure.hh import HhVacancyReader
 from foundary.demand.infrastructure.postgres import PostgresDemandStore
+from foundary.employer.application.follow_up import SaveLetterUseCase, StartFollowUpUseCase
+from foundary.employer.application.publication import PreparePublicationUseCase, ReviewPublicationUseCase, SendPublicationUseCase
+from foundary.employer.infrastructure.follow_up import PostgresFollowUpReader, PostgresFollowUpWriter
+from foundary.employer.infrastructure.hh import HhBrowser
+from foundary.employer.infrastructure.publication import PostgresPublicationReader, PostgresPublicationWriter
+from foundary.runtime.design_services import ConnectedStageExecutor, Transaction, persist_operation
 
 
 def validate_settings(kind, revision_id, definition_id, body):
@@ -72,6 +78,15 @@ def validate_settings(kind, revision_id, definition_id, body):
 
 @dataclass(frozen=True)
 class Services:
+    follow_up_reader: PostgresFollowUpReader
+    start_follow_up: StartFollowUpUseCase
+    save_letter: SaveLetterUseCase
+    hh_browser: HhBrowser
+    publication_reader: PostgresPublicationReader
+    publication_writer: PostgresPublicationWriter
+    prepare_publication: PreparePublicationUseCase
+    send_publication: SendPublicationUseCase
+    review_publication: ReviewPublicationUseCase
     resume_import: ResumeServices
     prepare_adaptation_plan: PrepareAdaptationPlanUseCase
     refine_adaptation: RefineAdaptationUseCase
@@ -130,7 +145,7 @@ def build_provider_worker(db, worker_id):
     return StageWorker(queue, worker_id, dict.fromkeys(SUPPORTED_KINDS, provider))
 
 
-def build_services(db, files_root, *, master_key_path=None):
+def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
     connections, vault, provider = build_provider(db, master_key_path)
     connection_writer = PostgresConnectionWriter(db)
     runner_presence = PostgresRunnerReader(db)
@@ -148,7 +163,28 @@ def build_services(db, files_root, *, master_key_path=None):
     version_writer = PostgresVersionWriter(db)
     vacancies = ClickHouseVacancyReader()
     demand = DemandWorkspaces(vacancies, HhVacancyReader(), PostgresDemandStore(db))
+    follow_up_reader = PostgresFollowUpReader(db)
+
+    def employer_decision(conn, operation_id, decision):
+        PostgresOperationCommands(Transaction(conn)).decide(operation_id, decision)
+
+    follow_up_writer = PostgresFollowUpWriter(db, persist_operation, employer_decision)
+    browser = hh_browser if hh_browser is not None else HhBrowser(
+        os.environ.get("FOUNDARY_HH_SESSION_FILE", "secrets/admin-runtime/hh_session.json"),
+    )
+    publication_reader = PostgresPublicationReader(db)
+    publication_writer = PostgresPublicationWriter(db)
     return Services(
+        follow_up_reader=follow_up_reader,
+        start_follow_up=StartFollowUpUseCase(reader, settings, demand, ConnectedStageExecutor(freeze, availability),
+                                            follow_up_reader, follow_up_writer),
+        save_letter=SaveLetterUseCase(follow_up_writer),
+        hh_browser=browser,
+        publication_reader=publication_reader,
+        publication_writer=publication_writer,
+        prepare_publication=PreparePublicationUseCase(reader, settings, publication_writer),
+        send_publication=SendPublicationUseCase(publication_reader, publication_writer, browser),
+        review_publication=ReviewPublicationUseCase(publication_reader, publication_writer, browser),
         resume_import=resume_services(db, files_root, freeze, availability),
         prepare_adaptation_plan=prepare_adaptation,
         refine_adaptation=refine_adaptation,

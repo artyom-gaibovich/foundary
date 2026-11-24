@@ -21,14 +21,15 @@ export type Field = {
 };
 export type Section = { key: string; label: string; entity_type: string; repeatable: boolean; required: boolean };
 export type Definition = {
-  label: string; sections: Section[]; types: Record<string, { label: string; fields: Field[] }>;
+  label: string; definition_id?: string; revision_id?: string; bindings?: Record<string, string>;
+  sections: Section[]; types: Record<string, { label: string; fields: Field[] }>;
 };
 export type Direction = {
   definition_id: string; kind: string; label: string; active_label: string | null; active_revision_id: string | null;
 };
 export type Connection = { connection_id: string; name: string; model: string; readiness?: { ready: boolean; message: string } };
 export type Operation = {
-  operation_id: string; operation_type: string; status: string; draft_id?: string | null;
+  operation_id: string; operation_type: string; status: string; draft_id?: string | null; review_draft_id?: string | null;
 };
 export type OperationDetail = Operation & {
   stages: { error_message?: string | null; error_code?: string | null }[];

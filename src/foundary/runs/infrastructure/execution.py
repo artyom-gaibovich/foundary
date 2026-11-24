@@ -4,6 +4,7 @@ import json
 from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, Audit, canonical, checksum, new_id
+from foundary.employer.domain.follow_up import OPERATION as EMPLOYER_OPERATION, REJECTION, check_rejection_quotes
 from foundary.resumes.domain.adaptation_plan import OPERATION_KIND as ADAPTATION_OPERATION
 from foundary.resumes.domain.intake import IMPORT_OPERATIONS
 from foundary.runs.domain.model_result import validate_payload
@@ -373,8 +374,11 @@ class PostgresStageQueue:
             interview = op["operation_type"] == OPERATION_KIND
             resume_import = op["operation_type"] in IMPORT_OPERATIONS
             adaptation = op["operation_type"] == ADAPTATION_OPERATION
-            if self.adapter_type or interview or resume_import or adaptation:
-                validate_payload(stage["kind"], result["payload"], interview=interview)
+            employer = op["operation_type"] == EMPLOYER_OPERATION
+            if self.adapter_type or interview or resume_import or adaptation or employer:
+                validate_payload(stage["kind"], result["payload"], interview=interview, employer=employer)
+            if employer and stage["kind"] == REJECTION:
+                check_rejection_quotes(result["payload"], stage["input"]["message"])
             output = checksum(result)
             if attempt["status"] == "succeeded":
                 assert_result_hash(attempt["output_checksum"], output)

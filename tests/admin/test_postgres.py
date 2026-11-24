@@ -159,10 +159,16 @@ def test_backup_restore_and_manifest_mismatch(db, contracts, tmp_path):
     services = build_services(db, tmp_path / "files")
     save_structure(services, definition)
     services.accept_version.execute(AcceptInput(canonical(document), "test", "Принят преподаватель"))
+    child = copy.deepcopy(document)
+    child["version_id"] = str(uuid4())
+    child["entities"][0]["values"]["name"] += " — уточнено"
+    services.accept_version.execute(AcceptInput(canonical(child), "test", "Уточнена редакция", document["version_id"]))
     original = services.save_file.execute(SaveFileInput(b"source-file", "source.txt", "text/plain", '{"kind":"operator_upload"}', document["version_id"]))
+    exports = services.resume_import.exports
+    exported = exports.issue(document["version_id"], "markdown")["artifact_id"]
     destination = tmp_path / "backup"
     report = backup(db, tmp_path / "files", destination)
-    assert report["files"] == 1
+    assert report["files"] == 2
     target_name = "fndr_restore_" + uuid4().hex
     with psycopg.connect(db.dsn, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(target_name)))
@@ -174,7 +180,12 @@ def test_backup_restore_and_manifest_mismatch(db, contracts, tmp_path):
         target.ready("migrations/admin")
         restored = build_services(target, tmp_path / "restored")
         assert json.loads(restored.read_versions.execute(ReadVersionInput(document["version_id"])).versions_json)[0]["body"] == document
+        current = json.loads(restored.read_versions.execute(ReadVersionInput(child["version_id"])).versions_json)[0]
+        assert current["body"] == child and current["parent_version_id"] == document["version_id"]
         assert restored.read_file.execute(ReadFileInput(original.artifact_id)).content == b"source-file"
+        restored_exports = restored.resume_import.exports
+        assert str(restored_exports.list(document["version_id"])[0]["artifact_id"]) == exported
+        assert restored_exports.download(document["version_id"], exported)[1] == exports.download(document["version_id"], exported)[1]
         with pytest.raises(ApplicationError) as error:
             restore(target, tmp_path / "restored", destination)
         assert error.value.code == "RESTORE_TARGET_NOT_EMPTY"

@@ -59,7 +59,7 @@ export function ExecutorSelect({ connections, selected, select }: {
 }) {
   const connection = connections.find(item => item.connection_id === selected);
   const id = useId();
-  const hint = !connections.length ? 'Добавьте исполнителя в разделе «Подключения».' : connection?.readiness && !connection.readiness.ready
+  const hint = !connections.length ? 'Добавьте языковую модель.' : connection?.readiness && !connection.readiness.ready
     ? connection.readiness.message : null;
   return <div className="resume-control">
     <label htmlFor={id}>Исполнитель</label>
@@ -67,7 +67,7 @@ export function ExecutorSelect({ connections, selected, select }: {
       <option value="">Выберите подключение</option>
       {connections.map(item => <option key={item.connection_id} value={item.connection_id}>{item.name} · {item.model}</option>)}
     </select>
-    {hint && <small id={id + '-hint'}>{hint}</small>}
+    {hint && <small id={id + '-hint'}>{hint} <a href="/connections">Открыть подключения</a></small>}
   </div>;
 }
 
@@ -130,7 +130,7 @@ export function SourcePanel({ source, directions, connections, revision, changed
         {extraction.missing_pages.length > 0 && <p className="resume-warning" role="status">
           Текст не извлечён со страниц {extraction.missing_pages.join(', ')}. Проверьте полноту перед принятием.
         </p>}
-        <details className="resume-source-text" open><summary>Распознанный текст</summary>
+        <details className="resume-source-text"><summary>Распознанный текст</summary>
           <pre tabIndex={0} aria-label="Распознанный текст файла">{extraction.text}</pre>
         </details>
       </>}
@@ -147,11 +147,11 @@ export function SourcePanel({ source, directions, connections, revision, changed
       {error && <p className="error" role="alert">{error}</p>}
     </section>
     {extraction?.status === 'extracted' && <section className="resume-panel">
-      <h2>Семантический разбор</h2>
+      <h2>Разбор языковой моделью</h2>
       {last && <OperationState key={last.operation_id} operation={last} revision={revision} changed={changed} />}
       {parseRuns.filter(entry => entry.draft_id && entry.status !== 'cancelled').map((entry, index) =>
         <button className={index === 0 ? 'resume-primary' : undefined} key={entry.operation_id} type="button"
-          onClick={() => openDraft(entry.draft_id!)}>{index === 0 ? 'Открыть распознанные сведения' : 'Открыть предыдущий разбор'}</button>,
+          onClick={() => openDraft(entry.draft_id!)}>{index === 0 ? 'Открыть входную проверку' : 'Открыть предыдущий разбор'}</button>,
       )}
       {!inFlight && <form className="resume-form" onSubmit={parse}>
         <div className="resume-form-grid">
@@ -162,7 +162,7 @@ export function SourcePanel({ source, directions, connections, revision, changed
                 {entry.active_label ?? entry.label}{!entry.active_revision_id ? ' · черновик' : ''}
               </option>)}
             </select>
-            {!candidates.some(entry => entry.active_revision_id) && <small>Утвердите структуру в разделе «Направления».</small>}
+            {!candidates.some(entry => entry.active_revision_id) && <small>Для разбора нужна утверждённая структура. <a href="/profession-design">Открыть направления</a></small>}
             {direction && !direction.active_revision_id && <small role="status">У выбранного направления нет утверждённой структуры.</small>}
           </label>
           <ExecutorSelect connections={connections} selected={executor} select={setExecutor} />

@@ -1,9 +1,18 @@
 import { useId, useState, type FormEvent } from 'react';
-import { gateLabels, type Report, type Rule, type Status } from './model';
+import { gateLabels, type Finding, type Report, type Rule, type Status } from './model';
 
 const statusOptions: Record<Status, string> = { pass: 'Пройдено', weak: 'Есть ограничения', fail: 'Не пройдено' };
 
-export function ReportView({ title, report }: { title: string; report?: Report }) {
+export function ReportView({ title, report, actionFor }: {
+  title: string; report?: Report;
+  actionFor?: (finding: Finding) => { label: string; context?: string; open: () => void } | undefined;
+}) {
+  const findings = report?.body.findings ?? [];
+  const groups = [
+    { title: 'Исправить перед принятием', entries: findings.filter(item => item.severity === 'fail') },
+    { title: 'Рекомендации', entries: findings.filter(item => item.severity === 'weak') },
+    { title: 'Что проверено', entries: findings.filter(item => item.severity === 'pass') },
+  ];
   return <section className="resume-report">
     <div className="resume-panel-heading">
       <h3>{title}</h3>
@@ -14,8 +23,20 @@ export function ReportView({ title, report }: { title: string; report?: Report }
       {report.body.executor && <p className="muted">Модель {report.body.executor.model}</p>}
       {report.body.scores && <ul className="resume-scores">{Object.entries(report.body.scores).map(([rule, score]) =>
         <li key={rule}><span>{rule}</span><span>{statusOptions[score]}</span></li>)}</ul>}
-      {report.body.findings.length > 0 ? <ul className="resume-findings">{report.body.findings.map((item, index) =>
-        <li key={index}><span className={`resume-finding ${item.severity}`}>{item.rule_id}</span>{item.message}</li>)}</ul>
+      {findings.length > 0 ? groups.filter(group => group.entries.length).map(group => <div className="resume-finding-group" key={group.title}>
+        <h4>{group.title}</h4>
+        <ul className="resume-findings">{group.entries.map((item, index) => {
+          const action = actionFor?.(item);
+          const message = item.rule_id === 'CR-002'
+            ? item.message.replace('Дубли-ключевики в навыках:', 'В списке похожие навыки:')
+            : item.message;
+          return <li key={index}>
+            <div><p>{message}</p>{action?.context && <small>{action.context}</small>}</div>
+            {action && <button type="button" className={item.severity === 'fail' ? 'resume-primary' : undefined}
+              onClick={action.open}>{action.label}</button>}
+          </li>;
+        })}</ul>
+      </div>)
         : !report.body.scores && <p className="muted">Замечаний нет.</p>}
     </>}
   </section>;

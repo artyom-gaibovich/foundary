@@ -101,8 +101,10 @@ class PostgresResumeIntakeReader:
         with self.db.connection() as conn:
             return conn.execute("""
                 SELECT o.operation_id,o.operation_type,o.status,o.updated_at,
+                       s.body#>>'{source_document,review,draft_id}' AS review_draft_id,
                        coalesce(link.draft_id,d.draft_id) AS draft_id
                 FROM resume_import_operations link JOIN run_operations o USING(operation_id)
+                JOIN run_snapshots s ON s.snapshot_id=o.snapshot_id
                 LEFT JOIN resume_review_drafts d ON d.parse_operation_id=o.operation_id
                 WHERE link.source_artifact_id=%s ORDER BY o.created_at DESC
                 """, (source_id,)).fetchall()

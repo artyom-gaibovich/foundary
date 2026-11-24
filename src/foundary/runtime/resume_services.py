@@ -5,6 +5,8 @@ import json
 
 from foundary.common import ApplicationError, canonical
 from foundary.files.infrastructure.local import LocalFileReader, LocalFileWriter
+from foundary.files.infrastructure.resume_exports import PostgresResumeExports
+from foundary.resumes.application.export import ResumeExport
 from foundary.resumes.application.parse import ParseResumeUseCase
 from foundary.resumes.application.review import (
     AcceptResumeUseCase, RecordHumanReviewUseCase, ReviewResumeUseCase, ReviseResumeUseCase,
@@ -12,14 +14,16 @@ from foundary.resumes.application.review import (
 from foundary.resumes.application.sources import ExtractResumeSourceUseCase, ImportResumeSourceUseCase
 from foundary.resumes.domain.input_review import SOURCE_QUALITY
 from foundary.resumes.infrastructure.extraction_worker import IsolatedResumeTextExtractor
+from foundary.resumes.infrastructure.export_formats import ExportFormats
 from foundary.resumes.infrastructure.intake import (
     PostgresResumeIntakeReader, PostgresResumeOperationWriter, PostgresResumeReviewWriter,
 )
-from foundary.resumes.infrastructure.postgres import PostgresVersionWriter
+from foundary.resumes.infrastructure.postgres import PostgresVersionReader, PostgresVersionWriter
 from foundary.resumes.infrastructure.sources import PostgresExtractionResults, PostgresResumeSources
 from foundary.runtime.design_services import ConnectedStageExecutor, Transaction, persist_operation
 from foundary.settings.application.workspaces import ResolveInput, ResolveSettingsUseCase
 from foundary.settings.infrastructure.workspaces import PostgresWorkspaceReader
+from foundary.settings.infrastructure.postgres import PostgresSettingsReader
 
 
 class ResumeReviewSettings:
@@ -77,6 +81,7 @@ class ResumeServices:
     review: ReviewResumeUseCase
     record_human: RecordHumanReviewUseCase
     accept: AcceptResumeUseCase
+    exports: ResumeExport
 
 
 def resume_services(db, files_root, freeze, availability):
@@ -90,7 +95,9 @@ def resume_services(db, files_root, freeze, availability):
         ImportResumeSourceUseCase(LocalFileWriter(db, files_root), sources),
         ExtractResumeSourceUseCase(sources, LocalFileReader(db, files_root), PostgresExtractionResults(db),
                                    IsolatedResumeTextExtractor()),
-        ParseResumeUseCase(sources, ResumeReviewSettings(db), executor, operations),
+        ParseResumeUseCase(sources, ResumeReviewSettings(db), executor, operations, intake),
         intake, ReviseResumeUseCase(intake, review_writes), ReviewResumeUseCase(intake, executor, operations),
         RecordHumanReviewUseCase(intake, review_writes), AcceptResumeUseCase(intake, review_writes),
+        ResumeExport(PostgresVersionReader(db), PostgresSettingsReader(db), ExportFormats(),
+                     PostgresResumeExports(db, files_root)),
     )

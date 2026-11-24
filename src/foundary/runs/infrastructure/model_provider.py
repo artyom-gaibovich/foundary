@@ -19,7 +19,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class OpenAIChatProvider:
-    def __init__(self, connections, vault, *, timeout=25):
+    def __init__(self, connections, vault, *, timeout=120):
         self.connections = connections
         self.vault = vault
         self.timeout = timeout

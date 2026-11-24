@@ -61,8 +61,16 @@ function ResumeDocument({ version }: { version: Version }) {
   };
   return <article className="document"><div className="document-heading"><h2>Принятая версия</h2><time dateTime={version.accepted_at}>{new Date(version.accepted_at).toLocaleString('ru-RU')}</time></div>
     <StateMessage state={definition} retry={() => window.location.reload()} />
-    {(definition.value?.body.sections ?? Object.keys(version.body.sections).map(key => ({ key, label: key }))).map(section => <section key={section.key}><h2>{label(section.key, section.label)}</h2>{version.body.sections[section.key]?.map(id => renderEntity(id))}</section>)}
-    <details><summary>Происхождение версии</summary><p>{version.reason}</p><p>Автор: {version.actor}</p><label className="checkbox"><input type="checkbox" checked={technical} onChange={event => setTechnical(event.target.checked)} />Показать служебные идентификаторы источника</label></details>
+    <div className="resume-document-scroll" role="region" aria-label="Сведения принятой версии" tabIndex={0}>
+      {(definition.value?.body.sections ?? Object.keys(version.body.sections).map(key => ({ key, label: key }))).map(section => {
+        const ids = version.body.sections[section.key] ?? [];
+        return ids.length > 0 && <details className="resume-outline" key={section.key}>
+          <summary>{label(section.key, section.label)} <span>{ids.length}</span></summary>
+          {ids.map(id => renderEntity(id))}
+        </details>;
+      })}
+      <details className="resume-outline"><summary>Происхождение версии</summary><p>{version.reason}</p><p>Автор: {version.actor}</p><label className="checkbox"><input type="checkbox" checked={technical} onChange={event => setTechnical(event.target.checked)} />Показать служебные идентификаторы источника</label></details>
+    </div>
   </article>;
 }
 

@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { type Citation, type Definition, type EntityInput, type Field } from './model';
 
 export type EditableResume = { sections: Record<string, string[]>; entities: EntityInput[] };
+export type EditTarget = { entityId?: string; field?: string; section?: string };
 
 const list = (value: unknown): string[] => Array.isArray(value) ? value.map(String) : [];
 const display = (value: unknown) => typeof value === 'boolean' ? value ? 'Да' : 'Нет' : String(value ?? '');
@@ -41,10 +42,11 @@ function Input({ field, value, options, set }: {
     maxLength={field.max_length ?? 20_000} onChange={event => set(event.target.value || undefined)} />;
 }
 
-export function ResumeFields({ definition, graph, change, sources, sourceRefs, text }: {
+export function ResumeFields({ definition, graph, change, sources, sourceRefs, text, target }: {
   definition: Definition; graph: EditableResume; change?: (graph: EditableResume) => void;
-  sources: Citation[]; sourceRefs: Map<string, string[]>; text?: string;
+  sources: Citation[]; sourceRefs: Map<string, string[]>; text?: string; target?: EditTarget;
 }) {
+  const root = useRef<HTMLDivElement>(null);
   const lookup = useMemo(() => new Map(graph.entities.map(entity => [entity.id, entity])), [graph.entities]);
   const citations = useMemo(() => new Map(sources.map(source => [source.id, source])), [sources]);
   const characters = useMemo(() => text ? Array.from(text) : [], [text]);
@@ -63,6 +65,24 @@ export function ResumeFields({ definition, graph, change, sources, sourceRefs, t
     return references;
   }, [definition.types, graph.entities]);
   const editing = Boolean(change);
+
+  useEffect(() => {
+    if (!editing || !target || !root.current) return;
+    const { entityId, field, section } = target;
+    const entity = entityId && root.current.querySelector<HTMLElement>(`[data-resume-entity="${CSS.escape(entityId)}"]`);
+    const namedField = entity && field && entity.querySelector<HTMLElement>(`[data-resume-field="${CSS.escape(field)}"]`);
+    const outline = section && root.current.querySelector<HTMLDetailsElement>(`[data-resume-section="${CSS.escape(section)}"]`);
+    const anchor = namedField || entity || outline;
+    if (!anchor) return;
+    let parent: HTMLElement | null = anchor;
+    while (parent && parent !== root.current) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+      parent = parent.parentElement;
+    }
+    const control = anchor.querySelector<HTMLElement>('input, textarea, select, summary, button') ?? anchor;
+    control.focus({ preventScroll: true });
+    control.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [editing, target]);
 
   function entityLabel(entry: EntityInput) {
     const value = Object.values(entry.values).find(item => typeof item === 'string' && item.trim());
@@ -125,19 +145,20 @@ export function ResumeFields({ definition, graph, change, sources, sourceRefs, t
     const schema = definition.types[entity.type];
     const refs = (sourceRefs.get(id) ?? []).map(key => citations.get(key)).filter((entry): entry is Citation => Boolean(entry));
     const blocked = editing && referenced(subtree(id));
-    return <div className="resume-entry" key={id}>
+    return <div className="resume-entry" key={id} data-resume-entity={id}>
       {schema.fields.map(field => {
         const value = entity.values[field.key];
         if (field.type === 'children') {
           if (!editing && !list(value).length) return null;
-          return <div className="resume-owned" key={field.key}>
+          return <div className="resume-owned" key={field.key} data-resume-field={field.key}>
             <h4>{field.label}</h4>
             {list(value).map(child => renderEntity(child, { id, field: field.key }, depth + 1))}
             {editing && depth < 5 && list(value).length < (field.max_items ?? 500) && <button type="button"
               onClick={() => add(field.target_type!, { id, field: field.key })}>Добавить · {definition.types[field.target_type!].label}</button>}
           </div>;
         }
-        if (editing) return <label className="resume-control" key={field.key}>{field.label}{field.required && <span className="resume-required">обязательно</span>}
+        if (editing) return <label className="resume-control" key={field.key} data-resume-field={field.key}
+          data-target={id === target?.entityId && field.key === target?.field}>{field.label}{field.required && <span className="resume-required">обязательно</span>}
           <Input field={field} value={value} options={field.type === 'reference' ? graph.entities
             .filter(option => option.type === field.target_type).map(option => ({ id: option.id, label: entityLabel(option) })) : []}
             set={next => replaceValue(id, field.key, next)} />
@@ -153,7 +174,7 @@ export function ResumeFields({ definition, graph, change, sources, sourceRefs, t
             : <p className="preformatted">{display(shown)}</p>}
         </div>;
       })}
-      {!editing && refs.length > 0 && <details className="resume-evidence"><summary>Происхождение сведений</summary>
+      {(!editing || id === target?.entityId) && refs.length > 0 && <details className="resume-evidence"><summary>Фрагменты исходника</summary>
         <ul>{refs.map(source => {
           const match = /^chars:(\d+):(\d+)/.exec(source.locator);
           const quote = match && characters.length ? characters.slice(Number(match[1]), Number(match[2])).join('') : '';
@@ -168,16 +189,16 @@ export function ResumeFields({ definition, graph, change, sources, sourceRefs, t
     </div>;
   }
 
-  return <div className="resume-sections">
+  return <div className="resume-sections" ref={root}>
     {definition.sections.map(section => {
       const ids = graph.sections[section.key] ?? [];
-      return <section className="resume-section" key={section.key}>
-        <h3>{section.label}</h3>
+      if (!ids.length && !section.required && !editing) return null;
+      return <details className="resume-outline" key={section.key} data-resume-section={section.key}>
+        <summary>{section.label} <span>{ids.length || (section.required ? 'Требуется уточнение' : 'Пусто')}</span></summary>
         {ids.map(id => renderEntity(id, { section: section.key }))}
-        {!ids.length && !editing && <p className="muted">{section.required ? 'Требуется уточнение' : 'Сведения отсутствуют'}</p>}
         {editing && (!ids.length || section.repeatable) && ids.length < 500 && <button type="button"
           onClick={() => add(section.entity_type, { section: section.key })}>Добавить · {definition.types[section.entity_type].label}</button>}
-      </section>;
+      </details>;
     })}
   </div>;
 }

@@ -23,7 +23,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
 sys.path.insert(0, TOOLS)   # для `from store import ...`
+sys.path.insert(0, os.path.join(TOOLS, "..", "src"))
 
+from foundary.resumes.infrastructure.export_formats import markdown_heading  # noqa: E402
 from store import resume_repo              # noqa: E402
 from store.client import get_client        # noqa: E402
 
@@ -59,7 +61,7 @@ def render_markdown(resume):
     meta = resume.get("meta") or {}
 
     out = []
-    out.append(f"# Резюме — {personal.get('full_name') or 'без имени'}")
+    out.append(markdown_heading(f"Резюме — {personal.get('full_name') or 'без имени'}", 1))
     out.append("")
     title = desired.get("title") or meta.get("target_role")
     if title:
@@ -86,7 +88,7 @@ def render_markdown(resume):
 
     summary = _line([about.get("summary"), about.get("motivation")], "\n\n")
     if summary:
-        out.append("## О себе")
+        out.append(markdown_heading("О себе", 2))
         out.append("")
         out.append(summary)
         out.append("")
@@ -94,7 +96,7 @@ def render_markdown(resume):
     professional = skills.get("professional") or []
     languages = skills.get("languages") or []
     if professional or languages:
-        out.append("## Навыки")
+        out.append(markdown_heading("Навыки", 2))
         out.append("")
         if professional:
             out.append(", ".join(professional))
@@ -107,13 +109,13 @@ def render_markdown(resume):
 
     experience = resume.get("experience") or []
     if experience:
-        out.append("## Опыт работы")
+        out.append(markdown_heading("Опыт работы", 2))
         out.append("")
         for exp in experience:
             exp = exp or {}
             period = exp.get("period") or {}
             head = _line([exp.get("position"), exp.get("company")], " — ")
-            out.append(f"### {head or 'Место работы'}")
+            out.append(markdown_heading(head or "Место работы", 3))
             out.append("")
             period_line = _line([period.get("start"), period.get("end")], " — ")
             out.append(_line([period_line, exp.get("industry")]))
@@ -140,7 +142,7 @@ def render_markdown(resume):
 
     education = resume.get("education") or []
     if education:
-        out.append("## Образование")
+        out.append(markdown_heading("Образование", 2))
         out.append("")
         for edu in education:
             edu = edu or {}

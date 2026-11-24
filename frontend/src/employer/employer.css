@@ -1,0 +1,24 @@
+.employer-panel { min-width: 0; overflow-wrap: anywhere; }
+.employer-panel h3 { margin-top: 1.5rem; }
+.employer-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .75rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.employer-form legend { margin-bottom: .5rem; }
+.employer-panel label { display: grid; gap: .35rem; margin-bottom: .75rem; }
+.employer-panel :is(input, select, textarea) { width: 100%; min-width: 0; }
+.employer-history { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+.employer-history h4 { margin: 0 0 .5rem; }
+.employer-history .resume-actions { margin-top: .75rem; }
+.employer-history blockquote { margin: .75rem 0; padding-left: .75rem; border-left: 2px solid var(--line); }
+.employer-text, .employer-history blockquote { white-space: pre-wrap; }
+.employer-findings { margin: 1rem 0; }
+.employer-release { display: grid; gap: 1rem; }
+.employer-session { margin-bottom: 1.5rem; }
+.employer-session pre { white-space: pre-wrap; }
+.employer-history details { margin-block: .75rem; }
+.employer-history .notice { padding-inline-start: 2rem; }

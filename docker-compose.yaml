@@ -122,7 +122,9 @@ services:
     working_dir: /srv/foundary
     user: foundary
     restart: unless-stopped
-    environment: *admin-environment
+    environment:
+      <<: *admin-environment
+      FOUNDARY_HH_SESSION_FILE: ${ADMIN_HH_SESSION_PATH_IN_CONTAINER:-/run/foundary-secrets/hh_session.json}
     ports:
       - "127.0.0.1:${ADMIN_HTTP_PORT}:8080"
     volumes:

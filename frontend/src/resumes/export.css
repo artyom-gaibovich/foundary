@@ -1,0 +1,20 @@
+.export-workspace { padding-bottom: 14px; min-width: 0; }
+.export-workspace .export-actions { align-items: end; padding-bottom: 4px; }
+.export-preview {
+  max-height: 32rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  padding: 14px clamp(10px, 3vw, 24px);
+}
+.export-preview h4, .export-preview h5, .export-preview h6 { margin: 14px 0 4px; font-size: .9375rem; }
+.export-preview h4 { margin-top: 20px; font-size: 1.125rem; }
+.export-preview > :first-child { margin-top: 0; }
+.export-preview p, .export-preview ul { margin: 5px 0; max-width: 70ch; }
+.export-preview ul { padding-inline-start: 22px; }
+.export-history { padding-inline-start: 22px; }
+.export-history time { padding-inline-start: 12px; color: var(--muted); }
+.export-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

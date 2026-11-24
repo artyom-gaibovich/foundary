@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import time
 
 from playwright.sync_api import sync_playwright
@@ -116,12 +117,19 @@ def main() -> int:
             else:
                 print("✓ Авторизация соискателя успешна (hhrole=applicant)")
 
-            os.makedirs(os.path.dirname(SESSION_FILE), exist_ok=True)
-            context.storage_state(path=SESSION_FILE)
+            directory = os.path.dirname(os.path.abspath(SESSION_FILE))
+            os.makedirs(directory, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as temporary:
+                try:
+                    context.storage_state(path=temporary.name)
+                    os.replace(temporary.name, SESSION_FILE)
+                finally:
+                    if os.path.exists(temporary.name):
+                        os.unlink(temporary.name)
             print(f"\n✓ Сессия сохранена: {SESSION_FILE}")
             return 0
         except Exception as e:  # noqa: BLE001
-            print(f"\n[ОШИБКА] {e}")
+            print(f"\n[ОШИБКА] Не удалось сохранить сессию ({type(e).__name__}).")
             try:
                 os.makedirs(os.path.dirname(_ERROR_SHOT), exist_ok=True)
                 page.screenshot(path=_ERROR_SHOT)

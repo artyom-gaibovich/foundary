@@ -43,6 +43,7 @@ const types: Record<string, string> = {
   reviewed_resume_adaptation: 'Адаптация резюме',
   profession_proposal: 'Подготовка направления', profession_design: 'Интервью направления', semantic_review: 'Смысловая проверка',
   cover_letter: 'Сопроводительное письмо', rejection_analysis: 'Анализ отказа',
+  employer_follow_up: 'Работа с работодателем',
 };
 const actionNames: Record<Action, string> = {
   approve: 'Подтвердить и продолжить', accept: 'Принять результат',

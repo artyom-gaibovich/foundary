@@ -16,6 +16,7 @@ from foundary.resumes.application.review import (
     AcceptResumeInput, RecordHumanReviewInput, ReviewResumeInput, ReviseResumeInput,
 )
 from foundary.resumes.application.sources import ImportSourceInput
+from foundary.runtime.resume_export_api import export_routes
 
 MAX_UPLOAD_REQUEST = 4 * ((MAX_FILE_BYTES + 2) // 3) + 4096
 
@@ -45,6 +46,7 @@ class ParseBody(BaseModel):
     structure_revision_id: UUID
     connection_id: UUID
     request_id: UUID
+    review_draft_id: UUID | None = None
 
 
 class RevisionBody(BaseModel):
@@ -92,7 +94,7 @@ def view(value):
     return json.loads(view_json(value))
 
 
-def resume_routes(services):
+def import_routes(services):
     routes = APIRouter(prefix="/api/resume-imports")
 
     def import_and_extract(value):
@@ -137,6 +139,7 @@ def resume_routes(services):
         operation_id = services.parse.execute(ParseResumeInput(
             str(source_id), str(body.profession_id), str(body.structure_revision_id),
             str(body.connection_id), str(body.request_id),
+            str(body.review_draft_id) if body.review_draft_id else None,
         ))
         return {"operation_id": operation_id}
 
@@ -171,4 +174,11 @@ def resume_routes(services):
         ))
         return {"version_id": version_id}
 
+    return routes
+
+
+def resume_routes(services):
+    routes = APIRouter()
+    routes.include_router(import_routes(services))
+    routes.include_router(export_routes(services.exports))
     return routes

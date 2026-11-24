@@ -10,6 +10,11 @@ from foundary.runs.application.execution import StageQueue
 from foundary.runs.application.executor import ExecuteStageInput, StageExecutionError, StageExecutor
 from foundary.runs.domain.execution import HEARTBEAT, POLL
 
+RESULT_FAILURE_KIND = {
+    "structure": "RESUME_PARSE_STRUCTURE_INVALID",
+    "evidence": "RESUME_PARSE_EVIDENCE_INVALID",
+}
+
 
 class StageWorker:
     def __init__(self, queue: StageQueue, worker_id: str, executors: dict[str, StageExecutor], *,
@@ -121,7 +126,9 @@ class StageWorker:
                     return
                 if error.code not in {"EXECUTOR_RESPONSE_INVALID", "DOCUMENT_INVALID", "SECRET_IN_CONTEXT"} or code:
                     raise
-                code = "EXECUTOR_RESPONSE_INVALID"
+                reason = next((detail.get("resume_parse_failure") for detail in error.details
+                               if detail.get("resume_parse_failure") in RESULT_FAILURE_KIND), None)
+                code = RESULT_FAILURE_KIND.get(reason, "EXECUTOR_RESPONSE_INVALID")
 
     def _acknowledge_cancel(self, authority):
         try:

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { post, ResumeRequestError, running, useResource, type Connection, type Direction, type Status } from '../resumes/model';
 import { PlanPanel } from './PlanPanel';
 import { ResultPanel } from './ResultPanel';
+import { ReleasePanel } from '../employer/ReleasePanel';
 import { adaptationUrl, dates, operationUrl, policies, profiles, reviewUrl, type Adaptation, type Choices, type Context, type Evidence, type Review } from './model';
 import './adaptation.css';
 
@@ -130,7 +131,10 @@ export function AdaptationPage() {
       <summary>Входы адаптации</summary>
       <form onSubmit={prepare}>
         {(choices.loading || connectionList.loading) && <p role="status">Загружаем сохранённые входы…</p>}
-        {choices.value && !choices.value.sources.length && <p>Примите исходную версию во <a href="/">входной проверке резюме</a>.</p>}
+        {choices.value && !choices.value.sources.length && <div className="notice">
+          <p>Для адаптации нужен исходник, принятый после входной проверки.</p>
+          <a href="/?view=review">Подготовить исходную версию</a>
+        </div>}
         {choices.value && !choices.value.demand.length && <p>Зафиксируйте <a href="/demand">выборку вакансий или точечный спрос</a>.</p>}
         {connectionList.value && !connectionList.value.connections.length && <p>Добавьте <a href="/connections">подключение исполнителя</a>.</p>}
         <div className="adapt-fields">
@@ -174,6 +178,9 @@ export function AdaptationPage() {
       <div className="adapt-workspace-main">
         {report.value && <ResultPanel key={report.value.result_id} operation={op} review={report.value} context={context.value} pending={pending}
           submitReview={submitReview} refine={value => createOperation('refinements', value)} />}
+        {op.acceptance?.status === 'delivered' && op.acceptance.version_id && context.value &&
+          <ReleasePanel key={op.acceptance.version_id} versionId={op.acceptance.version_id}
+            preferredDemand={context.value.snapshot.body.demand.snapshot_id} preferredConnection={context.value.snapshot.body.executor?.connection_id} />}
         <PlanPanel plan={plan} pending={pending} evidence={source && demand && connection && !changed && !plan.refinement && !stage?.result
           ? item => prepare(undefined, [...evidence.filter(entry => entry.term !== item.term), item]) : undefined} />
       </div>

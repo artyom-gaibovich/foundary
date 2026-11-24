@@ -30,6 +30,8 @@ from foundary.runs.application.connections import SaveConnection
 from foundary.runtime.design_api import design_routes
 from foundary.runtime.adaptation_api import adaptation_routes
 from foundary.runtime.demand_api import demand_routes
+from foundary.runtime.employer_api import employer_routes
+from foundary.runtime.publication_api import publication_routes
 from foundary.runtime.resume_api import resume_routes
 from foundary.runtime.runner_api import runner_routes
 from foundary.runs.application.context import SaveSnapshotInput, SaveArtifactInput, ReadContextInput, ReadUnavailableInput
@@ -39,6 +41,7 @@ from foundary.runs.application.execution import (
 from foundary.runs.domain.execution import POLL
 from foundary.files.application.artifacts import SaveFileInput, ReadFileInput
 from foundary.demand.application.vacancies import VacancyInput
+from foundary.employer.domain.follow_up import OPERATION as EMPLOYER_OPERATION
 
 
 class AuditBody(BaseModel):
@@ -199,6 +202,8 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
     app.include_router(resume_routes(services.resume_import))
     app.include_router(demand_routes(services))
     app.include_router(adaptation_routes(services))
+    app.include_router(employer_routes(services))
+    app.include_router(publication_routes(services))
 
     @app.exception_handler(ApplicationError)
     async def application_error(request, error):
@@ -356,6 +361,8 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
             raise ApplicationError("OPERATION_INPUT_INVALID", "Начните интервью в сессии разработки направления.")
         if body.operation_type in IMPORT_OPERATIONS:
             raise ApplicationError("OPERATION_INPUT_INVALID", "Начните операцию в рабочей области импорта резюме.")
+        if body.operation_type == EMPLOYER_OPERATION:
+            raise ApplicationError("OPERATION_INPUT_INVALID", "Начните операцию из принятой версии резюме.")
         stages = tuple(StageDefinition(stage.kind, stage.title, canonical(stage.input), stage.review,
                                        stage.approval_required) for stage in body.stages)
         value = PrepareOperationInput(str(body.operation_id), str(body.snapshot_id), body.snapshot_hash,

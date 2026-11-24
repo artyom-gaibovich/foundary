@@ -33,17 +33,20 @@ class LocalFileWriter:
     def __init__(self, db, root):
         self.db, self.root = db, Path(root)
 
-    def append(self, artifact, content):
+    def append(self, artifact, content, *, register=None):
         self.root.mkdir(parents=True, exist_ok=True)
         path = safe_file(self.root, artifact.relative_path)
         # Барьер берётся до записи файла: backup видит согласованные БД и том.
         with self.db.connection(write=True) as conn:
-            with path.open("xb") as stream:
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
+            stream = path.open("xb")
             try:
+                with stream:
+                    stream.write(content)
+                    stream.flush()
+                    os.fsync(stream.fileno())
                 conn.execute("INSERT INTO file_artifacts(artifact_id,relative_path,original_name,media_type,byte_size,checksum,provenance,version_id,snapshot_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)", (artifact.artifact_id, artifact.relative_path, artifact.original_name, artifact.media_type, artifact.byte_size, artifact.checksum, Jsonb(json.loads(artifact.provenance_json)), artifact.version_id, artifact.snapshot_id))
+                if register is not None:
+                    register(conn, artifact.artifact_id)
             except Exception:
                 path.unlink(missing_ok=True)
                 raise

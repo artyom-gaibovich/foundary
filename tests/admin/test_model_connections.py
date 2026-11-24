@@ -1,7 +1,8 @@
 """Сценарии FNDR-012 на PostgreSQL и независимый протокол с подменой провайдера."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import os
 from threading import Event, Thread
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from foundary.common import canonical, new_id
+from foundary.runs.application.executor import ExecuteStageInput, StageExecutionError
 from foundary.runs.domain.connection import CODEX, PROVIDER
 from foundary.runs.infrastructure.execution import PostgresStageQueue
 from foundary.runs.infrastructure.model_provider import OpenAIChatProvider
@@ -133,6 +135,38 @@ def read(client, operation):
 
 def launch(client, operation):
     return client.post("/api/operations", json=operation)
+
+
+def test_provider_waits_for_slow_resume_parse(monkeypatch):
+    connection = {"model": "fixture", "endpoint": "https://api.example.test/v1/chat/completions"}
+    adapter = OpenAIChatProvider(None, None)
+    monkeypatch.setattr(adapter, "credential_for", lambda _: None)
+    snapshot = {"executor": connection, "source_document": None, "source_files": [], "definition": {},
+                "effective_rules": [], "profile": None, "policy": None, "demand": None}
+    value = ExecuteStageInput(
+        operation_id="operation", stage_id="stage", attempt_id="attempt", fencing_counter=1,
+        kind="resume_parse", input_hash="input", input_json="{}", snapshot_id="snapshot",
+        snapshot_hash="snapshot-hash", snapshot_json=canonical(snapshot),
+        dependency_results_json="[]", decisions_json="[]", deadline_seconds=300,
+    )
+    payload = {"document": {}, "sources": [], "questions": []}
+    timeouts = []
+
+    def respond(request, *, timeout):
+        timeouts.append(timeout)
+        probe = json.loads(request.data)["messages"][1]["content"] == "Ответь одним словом OK."
+        if not probe and timeout < 45:
+            raise TimeoutError
+        content = "OK" if probe else canonical(payload)
+        return BytesIO(canonical({"choices": [{"message": {"content": content}}]}).encode())
+
+    monkeypatch.setattr(adapter.opener, "open", respond)
+    assert json.loads(adapter.execute(value, Event()))["payload"] == payload
+    with pytest.raises(StageExecutionError) as failure:
+        adapter.execute(replace(value, deadline_seconds=40), Event())
+    assert failure.value.code == "EXECUTOR_TIMEOUT"
+    adapter.probe(connection)
+    assert timeouts == [120, 40, 12]
 
 
 def test_selection_keeps_frozen_model_and_credentials_are_write_only(api, db, test_provider, caplog):

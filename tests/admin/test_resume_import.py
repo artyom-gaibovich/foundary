@@ -110,10 +110,11 @@ def prepared_structure(client, contract, stage="active"):
     return identity, response.json()["latest"]["revision_id"]
 
 
-def start_parse(client, source, structure, provider, request_id=None):
+def start_parse(client, source, structure, provider, request_id=None, review_draft_id=None):
     return client.post(f"/api/resume-imports/{source['artifact_id']}/parse", json={
         "profession_id": structure[0], "structure_revision_id": structure[1],
         "connection_id": provider["connection_id"], "request_id": request_id or new_id(),
+        "review_draft_id": review_draft_id,
     })
 
 
@@ -152,7 +153,27 @@ def test_parse_supports_gaps_and_rejects_unconfirmed_facts(import_flow, contract
     assert worker.run_one()
     rejected = client.get(f"/api/operations/{another}").json()
     assert rejected["status"] == "failed"
-    assert rejected["stages"][0]["error_code"] == "EXECUTOR_RESPONSE_INVALID"
+    assert rejected["stages"][0]["error_code"] == "RESUME_PARSE_EVIDENCE_INVALID"
+
+    wrong_source = upload(client, "Другой исходник".encode()).json()
+    mismatch = start_parse(client, wrong_source, structure, provider, review_draft_id=draft["draft_id"])
+    assert mismatch.json()["code"] == "RESUME_REVIEW_MISMATCH"
+
+    repeated = start_parse(client, source, structure, provider, review_draft_id=draft["draft_id"])
+    assert repeated.is_success, repeated.text
+    repeated_id = repeated.json()["operation_id"]
+    run = client.get(f"/api/operations/{repeated_id}").json()
+    frozen = client.get(f"/api/runs/snapshots/{run['snapshot_id']}").json()["snapshot"]["body"]["source_document"]
+    assert frozen["text"] == "Нина\nПреподаватель"
+    assert frozen["review"]["draft_id"] == draft["draft_id"]
+    assert any(item["path"] == "sections.courses" for item in frozen["review"]["findings"])
+    replies.append(payload)
+    assert worker.run_one()
+    linked = next(row for row in client.get(f"/api/resume-imports/{source['artifact_id']}").json()["operations"]
+                  if row["operation_id"] == repeated_id)
+    assert linked["review_draft_id"] == draft["draft_id"]
+    assert linked["draft_id"] != draft["draft_id"]
+    assert read_draft(client, draft["draft_id"])["successor_id"] is None
 
 
 def test_parse_requires_an_active_structure(import_flow, contracts):
@@ -179,7 +200,7 @@ def model_material(definition, document):
     return text.encode(), payload
 
 
-def completed_draft(import_flow, contract, *, weak_achievement=False):
+def completed_draft(import_flow, contract, *, weak_achievement=False, structure=None):
     client, provider, worker, replies = import_flow
     definition, document = deepcopy(contract)
     achievements = (entry for entry in document["entities"] if entry["type"] == "achievement")
@@ -191,7 +212,7 @@ def completed_draft(import_flow, contract, *, weak_achievement=False):
         projects[1]["values"]["technologies"] = ["Python"]
     content, payload = model_material(definition, document)
     source = upload(client, content).json()
-    body = start_parse(client, source, prepared_structure(client, contract), provider)
+    body = start_parse(client, source, structure or prepared_structure(client, contract), provider)
     assert body.is_success, body.text
     replies.append(payload)
     assert worker.run_one()
@@ -361,9 +382,9 @@ def test_adaptation_freezes_reviewed_inputs_and_rejects_conflicts(db, import_flo
     assert restored["body"] == body and restored["checksum"] == snapshot.checksum
 
 
-def setup_adaptation(import_flow, contract, policy="honest"):
+def setup_adaptation(import_flow, contract, policy="honest", *, structure=None):
     client, provider, worker, replies = import_flow
-    draft = completed_draft(import_flow, contract)
+    draft = completed_draft(import_flow, contract, structure=structure)
     if contract[0]["profession_key"] == "it":
         review = client.post(f"/api/resume-imports/drafts/{draft['draft_id']}/reviews", json={
             "request_id": new_id(), "connection_id": provider["connection_id"],
@@ -631,6 +652,11 @@ def test_adaptation_refinement_isolated_and_regeneration_explicit(db, tmp_path, 
         accepted = client.get(f"/api/versions/{version_id}").json()
         assert accepted["parent_version_id"] == result["acceptance"]["version_id"]
         assert accepted["body"]["entities"] == revised["entities"]
+        base = f"/api/versions/{version_id}/exports"
+        issued = client.post(base + "/markdown")
+        assert issued.status_code == 201, issued.text
+        exported = client.get(f"{base}/{issued.json()['artifact_id']}/download")
+        assert exported.status_code == 200 and replacement[:-1] in exported.text
     assert client.get(path).json()["acceptance"] == result["acceptance"]
     response = client.post(leaf_path + "/regenerations", json={"expected_revision": result["revision"], "reason": "Новый полный план"})
     assert response.is_success, response.text
