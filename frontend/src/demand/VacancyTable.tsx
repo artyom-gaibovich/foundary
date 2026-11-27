@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { GridColDef, GridRowSelectionModel, GridSortModel } from '@mui/x-data-grid';
 import { ActionButton, ConfirmAction, DetailPanel, FilterField, SelectField, StatusBadge, useCompact } from '../ui/controls';
 import { gridPageSize, RecordsTable } from '../ui/RecordsTable';
@@ -16,6 +16,10 @@ const vacancyTitle = (vacancy: Vacancy) => vacancy.title
   ?? (vacancy.source === 'text' ? 'Вставленный текст' : 'Вакансия без названия');
 const collator = new Intl.Collator('ru', { numeric: true });
 const emptySelection = (): GridRowSelectionModel => ({ type: 'include', ids: new Set() });
+const selectionLabels = {
+  checkboxSelectionSelectAllRows: 'Выбрать все вакансии по фильтру',
+  checkboxSelectionUnselectAllRows: 'Снять выделение всех вакансий по фильтру',
+};
 
 type VacancyRow = {
   id: string; title: string; employer: string; included: string; quality: Vacancy['quality']; published: string;
@@ -89,13 +93,6 @@ export function VacancyTable({ data, busy, disabled, changeParticipation }: {
     { field: 'included', headerName: 'В расчёте', width: 112 },
   ], []);
 
-  useEffect(() => {
-    setSelection(current => {
-      const ids = new Set([...current.ids].filter(id => vacancies.has(String(id))));
-      return ids.size === current.ids.size ? current : { type: 'include', ids };
-    });
-  }, [vacancies]);
-
   const normalized = query.trim().toLocaleLowerCase('ru');
   const rows = useMemo(() => {
     const matches = data.vacancies.filter(vacancy => {
@@ -118,8 +115,6 @@ export function VacancyTable({ data, busy, disabled, changeParticipation }: {
     }
     return matches;
   }, [data.vacancies, excluded, normalized, participation, extraction, publication, sort]);
-  const offset = page.page * page.pageSize;
-  const currentRows = useMemo(() => rows.slice(offset, offset + page.pageSize), [rows, offset, page.pageSize]);
   const selectedCount = selection.ids.size;
 
   function updateFilter(setter: (value: string) => void, value: string) {
@@ -161,13 +156,12 @@ export function VacancyTable({ data, busy, disabled, changeParticipation }: {
       <ActionButton size="small" variant="text" disabled={!selectedCount} onClick={() => setSelection(emptySelection())}>Снять выделение</ActionButton>
     </div>}
     <RecordsTable label={point ? 'Вакансия' : 'Состав выборки'}
-      rows={currentRows} columns={columns} loading={busy}
+      rows={rows} columns={columns} loading={busy}
       columnVisibilityModel={{ employer: !compact, published: !compact && !point, included: !compact && !point }}
-      paginationMode="server" rowCount={rows.length}
       paginationModel={page} onPaginationModelChange={setPage}
       sortingMode="server" sortModel={sort} onSortModelChange={setSort}
       checkboxSelection={Boolean(changeParticipation) && !point}
-      keepNonExistentRowsSelected disableRowSelectionExcludeModel
+      localeText={selectionLabels} disableRowSelectionExcludeModel
       rowSelectionModel={selection} onRowSelectionModelChange={setSelection}
       emptyMessage={data.vacancies.length ? 'Вакансии по этим фильтрам не найдены.'
         : 'В выборке нет вакансий. Проверьте поисковый запрос и фильтры.'} />

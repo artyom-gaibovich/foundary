@@ -33,6 +33,7 @@ from foundary.runtime.collection_api import collection_routes
 from foundary.runtime.demand_api import demand_routes
 from foundary.runtime.employer_api import employer_routes
 from foundary.runtime.frontend import serve_frontend
+from foundary.runtime.match_api import match_routes
 from foundary.runtime.publication_api import publication_routes
 from foundary.runtime.request_logging import error_response, log_api_request
 from foundary.runtime.resume_api import resume_routes
@@ -208,6 +209,7 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
     app.include_router(resume_routes(services.resume_import))
     app.include_router(demand_routes(services))
     app.include_router(collection_routes(services))
+    app.include_router(match_routes(services))
     app.include_router(adaptation_routes(services))
     app.include_router(employer_routes(services))
     app.include_router(publication_routes(services))

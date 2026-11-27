@@ -1,7 +1,9 @@
 """Черновик исходного резюме, точные цитаты и устойчивые идентификаторы."""
 
+from bisect import bisect_left
 from dataclasses import dataclass
 import re
+from string import punctuation
 
 from foundary.common import ApplicationError, new_id
 from foundary.resumes.domain.validation import validate_document
@@ -24,6 +26,7 @@ MONTH_NAMES = (
 MONTH_NUMBERS = {form: number for number, names in enumerate(MONTH_NAMES, 1)
                  for name in names for form in (name, name[:3])}
 PRESENT_MONTH = ("по настоящее время", "по н.в.", "настоящее время", "present", "current")
+MARKDOWN_ESCAPE = re.compile(r"\\([" + re.escape(punctuation) + r"])")
 
 
 def invalid_parse(reason="structure"):
@@ -50,6 +53,34 @@ def source_span(text, quote):
     pattern = r"\s+".join(re.escape(part) for part in quote.split())
     match = re.search(pattern, text)
     return (match.start(), match.group()) if match else None
+
+
+def unescape_markdown(text):
+    return MARKDOWN_ESCAPE.sub(r"\1", text)
+
+
+def markdown_source_span(raw_text, text, escaped_offsets, quote):
+    span = source_span(text, unescape_markdown(quote))
+    if span is None:
+        return None
+    start, value = span
+    end = start + len(value)
+    raw_start = start + bisect_left(escaped_offsets, start)
+    raw_end = end + bisect_left(escaped_offsets, end)
+    return raw_start, raw_text[raw_start:raw_end]
+
+
+def contiguous_quotes(text, evidence):
+    ordered = sorted(evidence)
+    start, first = ordered[0]
+    end = start + len(first)
+    for next_start, next_quote in ordered[1:]:
+        if next_start > end and text[end:next_start].strip():
+            yield text[start:end]
+            start, end = next_start, next_start + len(next_quote)
+        else:
+            end = max(end, next_start + len(next_quote))
+    yield text[start:end]
 
 
 def includes(text, item):
@@ -178,12 +209,17 @@ def parse_resume(payload, definition, source_id, provenance, text):
                        and entity["type"] in definition["types"] and isinstance(entity["values"], dict))
         identities[entity["id"]] = new_id()
 
+    markdown = provenance.get("file_format") == "md"
+    visible_text = unescape_markdown(text) if markdown else text
+    escaped_offsets = [match.start() - index for index, match in enumerate(MARKDOWN_ESCAPE.finditer(text))] if markdown else []
     citations = {}
     for citation in payload["sources"]:
         require_answer(set(citation) == {"entity_id", "field", "quote"} and isinstance(citation["entity_id"], str)
                        and citation["entity_id"] in identities and isinstance(citation["field"], str)
                        and isinstance(citation["quote"], str) and 0 < len(citation["quote"].strip()) <= 4000)
         span = source_span(text, citation["quote"])
+        if span is None and markdown:
+            span = markdown_source_span(text, visible_text, escaped_offsets, citation["quote"])
         citations.setdefault((citation["entity_id"], citation["field"]), []).append(span)
 
     document = {
@@ -214,7 +250,14 @@ def parse_resume(payload, definition, source_id, provenance, text):
             if not evidence or (field["type"] == "month" and parsed_value is None):
                 unresolved.append(f"Что указать в поле «{field['label']}»?")
                 continue
-            require_answer(supported_value(value, field["type"], [quote for _, quote in evidence]), "evidence")
+            quotes = [quote for _, quote in evidence]
+            supported = supported_value(value, field["type"], quotes)
+            if not supported and markdown:
+                supported = supported_value(value, field["type"], [unescape_markdown(quote) for quote in quotes])
+            if not supported and field["type"] == "text" and len(evidence) > 1:
+                joined = contiguous_quotes(text, evidence)
+                supported = supported_value(value, field["type"], map(unescape_markdown, joined) if markdown else joined)
+            require_answer(supported, "evidence")
             values[key] = parsed_value
             for start, quote in evidence:
                 locator = f"chars:{start}:{start + len(quote)};field:{key}"

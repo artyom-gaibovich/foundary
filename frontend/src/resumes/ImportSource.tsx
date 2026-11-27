@@ -50,10 +50,7 @@ export function ImportSource({ candidates, parent, imported, activated, onDirty 
   }
 
   return <section className={parent ? 'resume-fallback' : 'resume-panel'} aria-label={parent ? 'Восстановление текста' : 'Импорт резюме'}>
-    {!parent && <>
-      <h2>Импорт резюме</h2>
-      <p className="muted">Загрузите файл или вставьте текст. Затем выберите профессиональное направление и языковую модель для разбора.</p>
-    </>}
+    {!parent && <p className="muted">Загрузите файл или вставьте текст. Затем выберите профессиональное направление и языковую модель для разбора.</p>}
     <form className="resume-form" onSubmit={submit}>
       {!parent && <div className="resume-form-grid">
         {candidates.length > 0 && <SelectField label="Кандидат" value={candidateId}

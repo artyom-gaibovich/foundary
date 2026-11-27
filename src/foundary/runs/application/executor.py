@@ -4,7 +4,25 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Protocol
 
+from foundary.common import ApplicationError
 from foundary.runs.domain.execution import ERROR_MESSAGES
+
+
+RESUME_PARSE_FAILURES = {
+    "structure": "RESUME_PARSE_STRUCTURE_INVALID",
+    "evidence": "RESUME_PARSE_EVIDENCE_INVALID",
+}
+RESUME_PARSE_REPAIRABLE = frozenset((*RESUME_PARSE_FAILURES.values(), "RESUME_PARSE_FORMAT_INVALID"))
+
+
+def result_error_code(error: ApplicationError) -> str:
+    if error.code != "EXECUTOR_RESPONSE_INVALID":
+        return error.code
+    for detail in error.details:
+        reason = detail.get("resume_parse_failure")
+        if isinstance(reason, str) and reason in RESUME_PARSE_FAILURES:
+            return RESUME_PARSE_FAILURES[reason]
+    return error.code
 
 
 @dataclass(frozen=True)

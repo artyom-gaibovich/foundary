@@ -154,8 +154,9 @@ def test_provider_waits_for_slow_resume_parse(monkeypatch):
 
     def respond(request, *, timeout):
         timeouts.append(timeout)
-        probe = json.loads(request.data)["messages"][1]["content"] == "Ответь одним словом OK."
-        if not probe and timeout < 45:
+        prompt = json.loads(request.data)["messages"][1]["content"]
+        probe = prompt == "Ответь одним словом OK."
+        if prompt.startswith("{") and timeout < 145:
             raise TimeoutError
         content = "OK" if probe else canonical(payload)
         return BytesIO(canonical({"choices": [{"message": {"content": content}}]}).encode())
@@ -166,7 +167,8 @@ def test_provider_waits_for_slow_resume_parse(monkeypatch):
         adapter.execute(replace(value, deadline_seconds=40), Event())
     assert failure.value.code == "EXECUTOR_TIMEOUT"
     adapter.probe(connection)
-    assert timeouts == [120, 40, 12]
+    adapter.generate(connection, "Проверка", "Обычный запрос")
+    assert timeouts == [300, 40, 12, 120]
 
 
 def test_selection_keeps_frozen_model_and_credentials_are_write_only(api, db, test_provider, caplog):

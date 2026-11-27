@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import type { Evidence, Plan, Term } from './model';
-import { profiles } from './model';
+import { post, useResource } from '../resumes/model';
+import { adaptationUrl, operationUrl, policies, profiles, type Adaptation, type Evidence, type Plan, type Term } from './model';
 
 const labels: Record<string, string> = {
   key_skills: 'Ключевые навыки', requirements: 'Требования', responsibilities: 'Обязанности',
@@ -48,10 +48,69 @@ function Terms({ title, entries, plan, evidence, pending }: { title: string; ent
   </details>;
 }
 
+function JobTitles({ plan, pending }: { plan: Plan; pending: boolean }) {
+  const saved = plan.job_titles ?? [];
+  const [titles, setTitles] = useState<Record<string, string>>(() => Object.fromEntries(saved.map(item => [item.entity_id, item.after])));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const operation = useResource<Adaptation>(plan.operation_id ? operationUrl(plan.operation_id) : undefined, Number(pending));
+  const editable = operation.value?.actions.includes('approve');
+  const options = plan.job_options ?? [];
+  const edits = Object.fromEntries(options.flatMap(item => {
+    const title = titles[item.entity_id]?.trim();
+    return title && title !== item.title ? [[item.entity_id, title]] : [];
+  }));
+  const changed = saved.length !== Object.keys(edits).length || saved.some(item => edits[item.entity_id] !== item.after);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!plan.operation_id || !operation.value || !editable || !changed || pending || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const next = await post<Adaptation>(`${adaptationUrl}/${plan.operation_id}/job-titles`, {
+        expected_revision: operation.value.revision, titles: edits,
+      });
+      const url = new URL(location.href);
+      url.searchParams.set('operation', next.operation_id);
+      url.searchParams.set('source', plan.base_version_id);
+      location.assign(url);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Повторите сохранение формулировок.');
+      setSaving(false);
+    }
+  }
+
+  if (!saved.length && !editable && !operation.error) return null;
+  return <details className="adapt-fold" open={saved.length > 0 || undefined}>
+    <summary>Должности в опыте · Overreach</summary>
+    {saved.length > 0 && <ul className="adapt-terms">{saved.map(item => <li key={item.entity_id}>
+      {options.find(option => option.entity_id === item.entity_id)?.company}
+      <p className="adapt-warning">{item.before} → {item.after}</p>
+    </li>)}</ul>}
+    {operation.error && <p role="alert" className="error">{operation.error}</p>}
+    {editable && <form className="adapt-inline" onSubmit={submit}>
+      <p>Укажите новые формулировки для выбранных мест работы. Пустое поле сохраняет исходную должность.</p>
+      {options.map(item => <label key={item.entity_id}>{[item.company, item.title].filter(Boolean).join(' · ')}
+        <input value={titles[item.entity_id] ?? ''} maxLength={200} placeholder="Новая формулировка должности"
+          disabled={pending || saving} onChange={event => setTitles({ ...titles, [item.entity_id]: event.target.value })} />
+      </label>)}
+      {error && <p role="alert" className="error">{error}</p>}
+      {changed && !saving && <p role="status">Пересоберите план, чтобы включить эти правки.</p>}
+      <button type="submit" disabled={pending || saving || !changed}>{saving ? 'Готовим план…' : 'Пересобрать план'}</button>
+    </form>}
+  </details>;
+}
+
 export function PlanPanel({ plan, evidence, pending }: { plan: Plan; evidence?: (value: Evidence) => void; pending: boolean }) {
   return <section aria-labelledby="adapt-plan">
     <h2 id="adapt-plan">План адаптации</h2>
     <p>{profiles[plan.profile as keyof typeof profiles] ?? plan.profile} · до {plan.max_skills} профессиональных навыков.</p>
+    {plan.policy && <p>Политика достоверности · {policies[plan.policy as keyof typeof policies] ?? plan.policy}</p>}
+    {plan.target_role && !plan.refinement && <p><strong>{plan.headline ? 'Заголовок резюме' : 'Целевая роль для саммари'}</strong>
+      {' · '}{plan.headline?.before && plan.headline.before !== plan.target_role && `${plan.headline.before} → `}{plan.target_role}</p>}
+    {plan.policy === 'overreach' && !plan.refinement && plan.operation_id &&
+      <JobTitles key={plan.plan_id} plan={plan} pending={pending} />}
     {plan.coverage && !plan.refinement && <p className="muted">Совпадения слов · {plan.coverage.lexical_matches} · Размещения · {plan.coverage.supported} · Пробелы · {plan.coverage.gap}</p>}
     {plan.warnings.map(warning => <p key={warning} className="notice adapt-warning">{warning}</p>)}
     {plan.refinement && <p>Точечная правка · {plan.refinement.field}</p>}

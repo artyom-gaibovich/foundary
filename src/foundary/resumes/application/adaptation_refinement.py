@@ -75,7 +75,7 @@ class RefineAdaptationUseCase:
             executor = previous["generation_executor"]
         body = {**body, "source_document": document, "generated_at": datetime.now(timezone.utc).isoformat(),
                 "executor": executor, "adaptation": {**previous, "refinement": refinement,
-                    "source_checksum": checksum(document), "generation_executor": previous.get("generation_executor", body["executor"])}}
+                    "workspace": base["workspace"], "source_checksum": checksum(document), "generation_executor": previous.get("generation_executor", body["executor"])}}
         snapshot = create_snapshot(snapshot_id, operation_id, body, audit.actor, audit.reason, managed_executor=not manual)
         plan = {**original_plan, "plan_id": plan_id, "snapshot_id": snapshot_id, "snapshot_hash": snapshot.checksum,
                 "base_version_id": document["version_id"], "generation_document": document,

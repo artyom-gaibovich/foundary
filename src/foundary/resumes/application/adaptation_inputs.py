@@ -48,6 +48,7 @@ class AdaptationInputs:
     executor: dict
     source_head: str
     demand_head: int
+    workspace: dict
 
 
 class AdaptationInputReader(Protocol):
@@ -142,7 +143,7 @@ def freeze_inputs(value, inputs, rules):
             "source_checksum": inputs.source_checksum, "source_review": review,
             "target": resolution["context"],
             "settings": applied_settings(inputs.settings, profession_id, selection.profile_id),
-            "selection": asdict(selection),
+            "selection": asdict(selection), "workspace": inputs.workspace,
             "source_head": inputs.source_head, "demand_head": inputs.demand_head,
             "lexicon": json.loads(files("foundary.resumes.domain").joinpath("adaptation_lexicon.json").read_text(encoding="utf-8")),
         },

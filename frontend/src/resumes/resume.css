@@ -198,3 +198,62 @@
   .resume-meta > div { grid-template-columns: minmax(0, 1fr); gap: 1px; }
   .resume-owned { margin-left: 4px; padding-left: 7px; }
 }
+
+.resume-table-filters {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1.6fr) repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-block: 18px;
+}
+.resume-table-wrap { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.resume-table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; }
+.resume-table :is(th, td) { padding: 12px 14px; vertical-align: top; overflow-wrap: anywhere; }
+.resume-table thead th { font-size: .875rem; vertical-align: middle; color: var(--muted); }
+.resume-table thead th:first-child { width: 31%; }
+.resume-table thead th:nth-child(3) { width: 14%; }
+.resume-table thead button { padding: 3px 0; border: 0; background: transparent; text-align: left; }
+.resume-table tbody tr { border-top: 1px solid var(--line); }
+.resume-table :is(time, small) { font-variant-numeric: tabular-nums; }
+.resume-table small { display: block; color: var(--muted); font-weight: 400; margin-top: 4px; }
+.resume-table .resume-mobile-summary { display: none; }
+.resume-title-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.resume-row-actions { margin: 0; padding: 0; }
+.resume-row-actions summary { min-height: 30px; }
+.resume-row-actions button { min-width: 0; text-align: start; padding: 5px 8px; }
+.resume-empty, .resume-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding-block: 12px; }
+.resume-pagination { justify-content: flex-end; color: var(--muted); font-size: .875rem; }
+.resume-dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-inline-end: 20px; }
+.resume-dialog-heading h2 { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.resume-dialog-heading > button { flex: none; }
+.resume-dialog-content { scrollbar-gutter: stable; overflow-wrap: anywhere; }
+.resume-dialog-content .resume-document-scroll { max-block-size: none; overflow: visible; }
+.resume-dialog-heading + .resume-views { margin: 0 16px; }
+.resume-modal-work > .resume-work { gap: 14px; }
+.resume-version-summary, .resume-targets > section { padding-block: 12px; border-bottom: 1px solid var(--line); }
+.resume-targets h3 { margin: 0; font-size: 1rem; }
+.resume-version-list { padding: 0; list-style: none; }
+.resume-version-list > li { padding-block: 12px; border-top: 1px solid var(--line); }
+.resume-origin { margin-block: 8px; }
+.resume-skills { margin-block: 14px; }
+.resume-skills h3 { margin-block: 0 8px; }
+.resume-skills ul { display: flex; flex-wrap: wrap; list-style: none; gap: 6px 12px; padding: 0; margin: 0; }
+.resume-skills li { max-width: 100%; overflow-wrap: anywhere; }
+.resume-skills li:not(:last-child)::after { content: ','; }
+
+@media (max-width: 760px) {
+  .resume-table-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .resume-table th:first-child { width: 51%; }
+  .resume-table .resume-secondary { display: none; }
+  .resume-table .resume-mobile-summary { display: block; }
+  .resume-table :is(th, td) { padding: 9px 8px; }
+  .resume-dialog-content.MuiDialogContent-root { padding: 14px; }
+}

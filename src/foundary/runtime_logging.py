@@ -32,7 +32,7 @@ EVENT_OUTCOMES = {
 }
 IDENTIFIERS = ("correlation_id", "request_correlation_id", "run_id", "operation_id", "stage_id", "attempt_id")
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
-PROVIDERS = {"openai-compatible", "hh", "codex"}
+PROVIDERS = {"openai-compatible", "hh", "codex", "web-push"}
 CODE = re.compile(r"[A-Z][A-Z0-9_]{1,79}")
 ROUTE = re.compile(r"/[a-zA-Z0-9_/{}:.-]{0,199}")
 STAGE = re.compile(r"[a-z][a-z0-9_]{0,79}")

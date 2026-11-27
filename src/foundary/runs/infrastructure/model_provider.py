@@ -7,7 +7,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from foundary.common import ApplicationError, canonical
 from foundary.runs.application.executor import StageExecutionError
-from foundary.runs.application.model_context import model_prompt, model_result, model_system_prompt
+from foundary.runs.application.model_context import model_system_prompt, run_model
 from foundary.runs.domain.connection import provider_endpoint
 from foundary.runs.domain.execution import MAX_RESULT_BYTES
 from foundary.runs.domain.model_result import invalid_result
@@ -20,14 +20,15 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class OpenAIChatProvider:
-    def __init__(self, connections, vault, *, timeout=120):
+    def __init__(self, connections, vault, *, timeout=None):
         self.connections = connections
         self.vault = vault
-        self.timeout = timeout
+        self.timeout = 120 if timeout is None else timeout
+        self.resume_parse_timeout = 300 if timeout is None else timeout
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
     def probe(self, connection):
-        text = self._request(connection, "Это локальная проверка готовности.", "Ответь одним словом OK.", 12)
+        text = self._request(connection, "Это локальная проверка готовности.", "Ответь одним словом OK.", min(self.timeout, 12))
         if not text.strip():
             raise invalid_result()
 
@@ -36,8 +37,11 @@ class OpenAIChatProvider:
         try:
             if stop.is_set():
                 raise StageExecutionError("EXECUTOR_UNAVAILABLE")
-            raw = self._request(connection, model_system_prompt(value), model_prompt(value), value.deadline_seconds)
-            return model_result(value, raw)
+            limit = self.resume_parse_timeout if value.kind == "resume_parse" else self.timeout
+            instructions = model_system_prompt(value)
+            return run_model(value, stop, lambda prompt, remaining: self._request(
+                connection, instructions, prompt, min(limit, max(0.1, remaining)),
+            ))
         except ApplicationError as error:
             raise StageExecutionError(error.code) from None
 
@@ -51,7 +55,7 @@ class OpenAIChatProvider:
             raise ApplicationError("CREDENTIAL_REQUIRED", "Введите сохранённый ключ подключения для повтора.", 409)
         return self.vault.open(connection["connection_id"], sealed) if sealed else None
 
-    def _request(self, connection, instructions, prompt, deadline):
+    def _request(self, connection, instructions, prompt, timeout):
         endpoint = provider_endpoint(connection["endpoint"])
         key = self.credential_for(connection)
         if key and key in prompt:
@@ -63,11 +67,11 @@ class OpenAIChatProvider:
             headers["Authorization"] = f"Bearer {key}"
         request = Request(endpoint, data=canonical(payload).encode(), headers=headers, method="POST")
         with provider_call("openai-compatible") as exchange:
-            return self._read_response(request, deadline, key, exchange)
+            return self._read_response(request, timeout, key, exchange)
 
-    def _read_response(self, request, deadline, key, exchange):
+    def _read_response(self, request, timeout, key, exchange):
         try:
-            with self.opener.open(request, timeout=min(self.timeout, max(0.1, deadline))) as response:
+            with self.opener.open(request, timeout=timeout) as response:
                 exchange.status = getattr(response, "status", None)
                 body = response.read(MAX_RESULT_BYTES + 1)
         except HTTPError as error:

@@ -48,15 +48,18 @@ def run_provider_worker(db, migrations):
 
 
 def run_collection_worker(db, migrations):
-    from foundary.runtime.bootstrap import build_collection_worker
+    from foundary.runtime.bootstrap import build_collection_worker, build_match_worker
 
     configure_runtime_logging("worker")
     db.ready(migrations)
     worker = build_collection_worker(db)
+    matches = build_match_worker(db)
     try:
         while True:
             try:
-                if worker.run_one():
+                collected = worker.run_one()
+                evaluated = matches.run_one()
+                if collected or evaluated:
                     continue
             except OperationalError:
                 write_event("operation.maintenance.failed", level="WARNING", outcome="failed",

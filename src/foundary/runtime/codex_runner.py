@@ -19,7 +19,7 @@ from psycopg import OperationalError
 
 from foundary.common import ApplicationError, canonical, new_id
 from foundary.runs.application.executor import StageExecutionError
-from foundary.runs.application.model_context import model_prompt, model_result, model_system_prompt
+from foundary.runs.application.model_context import model_system_prompt, run_model
 from foundary.runs.domain.connection import RUNNER_PULSE_SECONDS, require_model
 from foundary.runs.domain.execution import AttemptAuthority, MAX_RESULT_BYTES, POLL, StageLease
 from foundary.runs.domain.model_result import SUPPORTED_KINDS
@@ -81,17 +81,25 @@ class CodexExecutor:
             raise StageExecutionError("EXECUTOR_UNAVAILABLE")
         binary = str(Path(binary).resolve())
         config = json.loads(value.snapshot_json)["executor"]
+        instructions = (model_system_prompt(value) + " Помести сериализованный JSON полезной нагрузки в поле payload_json "
+                        "выходной схемы Codex.")
+        try:
+            return run_model(value, stop, lambda prompt, remaining: self._execute_prompt(
+                binary, config["model"], instructions, prompt, stop, remaining,
+            ))
+        except ApplicationError as error:
+            raise StageExecutionError("EXECUTOR_RESPONSE_INVALID") from error
+
+    def _execute_prompt(self, binary, model, instructions, prompt, stop, timeout):
         with TemporaryDirectory(prefix="foundary-codex-") as root:
             path = Path(root)
             schema = path / "schema.json"
             output = path / "response.json"
             schema.write_text(canonical(CODEX_SCHEMA), encoding="utf-8")
             request = path / "context.txt"
-            instructions = (model_system_prompt(value) + " Помести сериализованный JSON полезной нагрузки в поле payload_json "
-                            "выходной схемы Codex.")
-            request.write_text(instructions + "\n\n" + model_prompt(value), encoding="utf-8")
+            request.write_text(instructions + "\n\n" + prompt, encoding="utf-8")
             with request.open("rb") as material:
-                self._invoke(binary, config["model"], path, schema, output, material, stop, value.deadline_seconds)
+                self._invoke(binary, model, path, schema, output, material, stop, timeout)
             try:
                 with output.open("rb") as stream:
                     raw = stream.read(MAX_RESULT_BYTES + 1)
@@ -100,8 +108,8 @@ class CodexExecutor:
                 document = json.loads(raw)
                 if not isinstance(document, dict) or set(document) != {"payload_json"}:
                     raise StageExecutionError("EXECUTOR_RESPONSE_INVALID")
-                return model_result(value, document["payload_json"])
-            except (OSError, ValueError, RecursionError, ApplicationError):
+                return document["payload_json"]
+            except (OSError, ValueError, RecursionError):
                 raise StageExecutionError("EXECUTOR_RESPONSE_INVALID") from None
 
     @staticmethod

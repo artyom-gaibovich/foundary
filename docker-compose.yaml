@@ -99,6 +99,8 @@ services:
       FOUNDARY_MIGRATIONS_DIR: ${ADMIN_MIGRATIONS_DIR}
       FOUNDARY_STATIC_DIR: ${ADMIN_STATIC_DIR}
       FOUNDARY_MASTER_KEY_FILE: ${ADMIN_MASTER_KEY_PATH_IN_CONTAINER:-/run/foundary-secrets/master.key}
+      FOUNDARY_PUSH_VAPID_KEY_FILE: ${FOUNDARY_PUSH_VAPID_KEY_FILE:-/run/foundary-secrets/vapid.pem}
+      FOUNDARY_PUSH_VAPID_CONTACT: ${FOUNDARY_PUSH_VAPID_CONTACT:-}
       FOUNDARY_RUNNER_TOKEN_FILE: ${ADMIN_RUNNER_TOKEN_PATH_IN_CONTAINER:-/run/foundary-secrets/runner.token}
       FOUNDARY_CH_HOST: ${CLICKHOUSE_HOST}
       FOUNDARY_CH_PORT: ${ADMIN_CH_INTERNAL_PORT}
@@ -173,8 +175,7 @@ services:
     environment:
       <<: *admin-environment
       FOUNDARY_LOKI_PUSH_URL: ${FOUNDARY_LOKI_PUSH_URL:-}
-      FOUNDARY_HH_COLLECTION_TOKEN_FILE: ${ADMIN_HH_COLLECTION_TOKEN_PATH_IN_CONTAINER:-/run/foundary-secrets/hh-collection.token}
-      FOUNDARY_HH_COLLECTION_USER_AGENT: ${FOUNDARY_HH_COLLECTION_USER_AGENT:-}
+      FOUNDARY_HH_SESSION_FILE: ${ADMIN_HH_SESSION_PATH_IN_CONTAINER:-/run/foundary-secrets/hh_session.json}
     command: ["foundary-admin", "collection-worker"]
     volumes:
       - ${ADMIN_RUNTIME_SECRETS_DIR:-./secrets/admin-runtime}:/run/foundary-secrets:ro

@@ -17,7 +17,8 @@ type Card = { hh_id: string; title: string; published_at: string | null; change:
 type Extraction = { hh_id: string; selection_id: string; name: string; prompt_id: string; state: State; error_message: string | null };
 type RunDetail = Run & {
   correlation_id: string; found: number | null; attempts: number; unavailable_ids: string[];
-  error_message: string | null; settings: JobDraft['settings']; cards: Card[]; extractions: Extraction[];
+  error_code: string | null; error_message: string | null;
+  settings: JobDraft['settings']; cards: Card[]; extractions: Extraction[];
 };
 
 const statuses: Record<State, string> = {
@@ -26,6 +27,12 @@ const statuses: Record<State, string> = {
 const triggers = { scheduled: 'По расписанию', manual: 'Вручную', once: 'Разовый' };
 const cardChanges = { new: 'Новая', updated: 'Обновлена', unchanged: 'Без изменений' };
 const endpoint = '/api/vacancy-collection';
+const authorizationErrors = new Map([
+  ['HH_COLLECTION_AUTH_REQUIRED', 'Для сбора нужна действующая сессия hh.ru.'],
+  ['HH_COLLECTION_UNAUTHORIZED', 'Сессия hh.ru больше не действует.'],
+  ['HH_COLLECTION_CAPTCHA_REQUIRED', 'hh.ru запросил проверку в браузере. Сохранённые карточки останутся в запуске.'],
+  ['HH_COLLECTION_FORBIDDEN', 'hh.ru ограничил доступ. Откройте hh.ru через make hh-login и повторите запуск.'],
+]);
 const active = (state?: State | null) => state === 'queued' || state === 'running';
 const formatDate = (value: string | null) => value ? new Date(value).toLocaleString('ru-RU') : '—';
 const publicationColumn: GridColDef<Card> = { field: 'published_at', headerName: 'Публикация', width: 155, valueFormatter: formatDate };
@@ -51,11 +58,25 @@ const extractionColumns: GridColDef<Extraction>[] = [
       : <StateBadge state={row.state} /> },
 ];
 
+function CollectionSetup({ afterFailure = false }: { afterFailure?: boolean }) {
+  return <details className="collection-setup" open={afterFailure}>
+    <summary>Как войти в hh.ru для сбора вакансий</summary>
+    <ol>
+      <li>В корне проекта выполните <code>make hh-login</code>.</li>
+      <li>В браузере войдите по телефону или пройдите проверку, если её запросит hh.ru. Сессия сохранится автоматически.</li>
+      <li>{afterFailure ? 'Нажмите «Повторить запуск». Параметры поиска сохранятся.' : 'Нажмите «Разовый сбор» или запустите сохранённое задание.'}</li>
+    </ol>
+    {!afterFailure && <p>Для первого включения сборщика выполните <code>make hh-collection-up</code>.</p>}
+  </details>;
+}
+
 function RunInfo({ run, busy, retry, sample }: { run: RunDetail; busy: boolean; retry: () => void; sample: () => void }) {
   const compact = useCompact();
   const { extractions } = run;
   const completed = extractions.filter(item => item.state === 'succeeded').length;
   const failed = extractions.filter(item => item.state === 'failed').length;
+  const authorizationError = run.error_code ? authorizationErrors.get(run.error_code) : undefined;
+  const errorMessage = authorizationError ?? run.error_message;
   return <div className="collection-run">
     <dl>
       <div><dt>Запуск</dt><dd>{triggers[run.trigger]} · {formatDate(run.created_at)}</dd></div>
@@ -73,7 +94,8 @@ function RunInfo({ run, busy, retry, sample }: { run: RunDetail; busy: boolean; 
       <div><dt>Попыток</dt><dd>{run.attempts}</dd></div>
       <div><dt>Идентификатор корреляции</dt><dd><code>{run.correlation_id}</code></dd></div>
     </dl>
-    {run.error_message && <Feedback error>{run.error_message}</Feedback>}
+    {errorMessage && <Feedback error>{errorMessage}</Feedback>}
+    {authorizationError && <CollectionSetup afterFailure />}
     <div className="collection-actions">
       {run.state === 'failed' && <ActionButton onClick={retry} disabled={busy}>Повторить запуск</ActionButton>}
       {run.collection_state === 'succeeded' && !!run.cards.length && <ActionButton variant="contained" onClick={sample} disabled={busy}>
@@ -177,6 +199,7 @@ export function CollectionPage() {
         <ActionButton variant="contained" onClick={() => openForm('new')}>Новое задание</ActionButton>
       </div>
     </header>
+    <CollectionSetup />
     {!editing && !runId && error && <Feedback error>{error}</Feedback>}
     <section aria-labelledby="collection-jobs">
       <h2 id="collection-jobs">Задания</h2>

@@ -1,10 +1,13 @@
 """Очередь и каталог сбора с контролируемыми ответами hh.ru и модели."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, time, timezone
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 import pytest
@@ -16,7 +19,7 @@ from foundary.demand.domain.collection import next_collection_at
 from foundary.demand.domain.workspace import VacancyFilters
 from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader, clickhouse_client
 from foundary.demand.infrastructure.collection_catalog import ClickHouseCollectionCatalog, CollectionCatalogSession
-from foundary.demand.infrastructure.collection_hh import HhCollectionSource
+from foundary.demand.infrastructure.collection_hh import HhCollectionSession, HhCollectionSource
 from foundary.demand.infrastructure.collection_store import PostgresCollectionStore
 from foundary.runtime.api import create_app
 from foundary.runtime.bootstrap import build_services
@@ -67,24 +70,96 @@ def test_queue_manual_scheduled_once_and_recovery(db):
 def test_hh_pages_and_timestamp():
     requested = []
 
-    class Source(HhCollectionSource):
-        def _get(self, path, params=None):
+    class Source(HhCollectionSession):
+        def _read(self, path, projection, params=None):
             requested.append((path, params))
             if params:
-                return {"found": 101, "pages": 2, "items": [{"id": str(params["page"] + 1)}]}
-            return {"id": "1", "name": "Backend Node.js", "description": "<p>Node.js</p><p>PostgreSQL</p>",
-                    "key_skills": [{"name": "Node.js"}], "published_at": "2026-11-23T00:00:00+0300",
+                return {"found": 101, "ids": [params["page"] + 1], "search_session_id": "search",
+                        "next_page": 1 if params["page"] == 0 else None}
+            return {"id": 1, "title": "Backend Node.js", "description": "<p>Node.js</p><p>PostgreSQL</p>",
+                    "key_skills": ["Node.js"], "published_at": "2026-11-23T00:00:00+0300",
+                    "area": 1, "experience": "between3And6",
                     "archived": False}
 
-    source = Source(None, None)
+    source = Source(None)
     settings = SETTINGS | {"area": "1", "experience": "between3And6"}
     assert source.search(settings) == ["1", "2"]
     assert [params["page"] for _, params in requested] == [0, 1]
-    assert requested[0][1]["area"] == "1"
+    assert requested[0][1] == {
+        "text": "Node.js", "search_period": 30, "items_on_page": 100, "order_by": "publication_time",
+        "area": "1", "experience": "between3And6", "page": 0,
+    }
+    assert requested[1][1]["search_session_id"] == "search"
     card = source.card("1")
     assert card["published_at"] == "2026-11-22T21:00:00+00:00"
     assert card["description"] == "Node.js\nPostgreSQL"
+    assert card["area"] == "1" and card["experience"] == "between3And6"
     assert card["archived"] is False
+
+
+def test_hh_missing_session_is_reported_on_first_request(tmp_path):
+    with HhCollectionSource(tmp_path / "missing.json").session() as source:
+        with pytest.raises(ApplicationError, match="make hh-login") as failure:
+            source.search(SETTINGS)
+    assert failure.value.code == "HH_COLLECTION_AUTH_REQUIRED"
+
+
+def test_hh_collection_accepts_regional_site_and_rejects_expired_session(monkeypatch):
+    monkeypatch.setattr("foundary.demand.infrastructure.collection_hh.sleep", lambda _: None)
+    class Page:
+        url = "https://spb.hh.ru/search/vacancy"
+        signed_in = True
+
+        def goto(self, url, **_):
+            assert url.startswith("https://hh.ru/search/vacancy?")
+            return SimpleNamespace(status=200, ok=True)
+
+        def evaluate(self, _):
+            return {"signedIn": self.signed_in, "data": {"found": 0, "ids": [], "next_page": None}}
+
+    page = Page()
+    source = HhCollectionSession(lambda: page)
+    assert source.search(SETTINGS) == []
+    page.signed_in = False
+    with pytest.raises(ApplicationError, match="make hh-login") as failure:
+        source.search(SETTINGS)
+    assert failure.value.code == "HH_COLLECTION_AUTH_REQUIRED"
+
+
+def test_hh_collection_reloads_incomplete_page(monkeypatch):
+    monkeypatch.setattr("foundary.demand.infrastructure.collection_hh.sleep", lambda _: None)
+    page = Mock(url="https://hh.ru/search/vacancy")
+    page.goto.return_value = SimpleNamespace(status=200, ok=True)
+    page.evaluate.side_effect = [
+        {"signedIn": True, "data": None},
+        {"signedIn": True, "data": {"found": 0, "ids": [], "next_page": None}},
+    ]
+    assert HhCollectionSession(lambda: page).search(SETTINGS) == []
+    assert page.goto.call_count == 2
+
+
+def test_hh_collection_stops_for_captcha_even_with_http_200():
+    page = Mock(url="https://spb.hh.ru/account/captcha")
+    page.goto.return_value = SimpleNamespace(status=200, ok=True)
+    with pytest.raises(ApplicationError, match="пройдите проверку") as failure:
+        HhCollectionSession(lambda: page).card("123")
+    assert failure.value.code == "HH_COLLECTION_CAPTCHA_REQUIRED"
+    assert page.goto.call_count == 1
+    page.evaluate.assert_not_called()
+
+
+def test_hh_collection_spaces_page_requests(monkeypatch):
+    clock = Mock(side_effect=[100, 100, 100.25, 103])
+    wait = Mock()
+    monkeypatch.setattr("foundary.demand.infrastructure.collection_hh.monotonic", clock)
+    monkeypatch.setattr("foundary.demand.infrastructure.collection_hh.sleep", wait)
+    page = Mock(url="https://hh.ru/search/vacancy")
+    page.goto.return_value = SimpleNamespace(status=200, ok=True)
+    page.evaluate.return_value = {"signedIn": True, "data": {"found": 0, "ids": [], "next_page": None}}
+    source = HhCollectionSession(lambda: page)
+    assert source.search(SETTINGS) == []
+    assert source.search(SETTINGS) == []
+    wait.assert_called_once_with(2.75)
 
 
 @pytest.fixture
@@ -115,6 +190,9 @@ class SampleSource:
         self.ids = ["101", "202"]
         self.description = "Node.js и React"
         self.card_calls = []
+
+    def session(self):
+        return nullcontext(self)
 
     def search(self, settings):
         return self.ids

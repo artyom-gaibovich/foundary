@@ -6,7 +6,7 @@ import re
 from foundary.common import ApplicationError, checksum
 from foundary.resumes.domain.adaptation_plan import adapt_lexicon, canonical_tokens, locations
 from foundary.resumes.domain.adaptation_terms import canonicalize, is_covered
-from foundary.resumes.domain.input_review import deterministic_review, finding, severity
+from foundary.resumes.domain.input_review import STATUSES, deterministic_review, finding, severity
 from foundary.resumes.domain.validation import validate_document
 
 NUMBER = re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)?%?")
@@ -26,6 +26,10 @@ def has_term(term, value, synonyms):
     return is_covered(term, content.casefold(), canonical_tokens(content, synonyms))
 
 
+def protected_terms(plan, lexicon):
+    return {item["term"] for item in plan["gap"]} | set(lexicon["whitelist_extra"])
+
+
 def checks_for(body):
     rules = {entry["rule"]["rule_id"]: {**entry["rule"], "method": entry["rule"]["check_method"],
                                        "detector": entry["rule"].get("detector")}
@@ -36,6 +40,43 @@ def checks_for(body):
                                "revision_id": body["definition"]["revision_id"], "parameters": {}})
         rules[key] = {**rule, "method": check["method"], "detector": check.get("detector")}
     return rules
+
+
+def model_assessments(findings, rules):
+    assessments = {}
+    for item in findings:
+        key, status, message = item.get("rule_id"), item.get("status"), item.get("message")
+        if (not isinstance(key, str) or key not in rules or rules[key]["method"] not in {"llm", "mixed"}
+                or not isinstance(message, str) or not message.strip()):
+            continue
+        if status == "warning" and key not in assessments:
+            status = "weak"
+        if status in STATUSES:
+            assessments[key] = {"rule_id": key, "status": status, "message": message[:2000],
+                                "revision_id": rules[key]["revision_id"], "verification": "unreviewed"}
+    return assessments
+
+
+def review_status(findings, semantic, rules, *, manual=False):
+    if not manual and any(item["status"] in {"fail", "not_run"} and rules[item["rule_id"]]["severity"] == "required"
+                          for item in semantic):
+        return "fail"
+    statuses = [item["severity"] for item in findings]
+    statuses.extend(item["status"] for item in semantic if item["status"] == "weak")
+    return severity(statuses)
+
+
+def restore_semantic_warnings(body, report, findings):
+    warnings = [item for item in findings if item.get("status") == "warning"]
+    if not warnings:
+        return report
+    rules = checks_for(body)
+    assessments = model_assessments(warnings, rules)
+    semantic = [assessments.get(item["rule_id"], item) if item["status"] == "not_run" else item
+                for item in report["semantic"]]
+    if semantic == report["semantic"]:
+        return report
+    return {**report, "semantic": semantic, "status": review_status(report["findings"], semantic, rules)}
 
 
 def compare_documents(body, document, plan, payload):
@@ -54,6 +95,11 @@ def compare_documents(body, document, plan, payload):
         issues.append(finding(rule, "fail", message, field, entity_id))
 
     prepared = plan.get("generation_document", base)
+    title_evidence = {(item["entity_id"], item["field"]): item.get("evidence_refs", [])
+                      for item in plan.get("job_titles", [])}
+    focus = plan.get("experience_focus", {})
+    omitted = {item["entity_id"]: item for item in focus.get("omitted_achievements", [])}
+    ordered = {(item["entity_id"], item["field"]) for item in focus.get("ordered_fields", [])}
     expected = {item["id"]: item for item in prepared["entities"]}
     for key in base.keys() - {"entities"}:
         if prepared[key] != document[key]:
@@ -65,7 +111,7 @@ def compare_documents(body, document, plan, payload):
                      if isinstance(item.get("entity_id"), str) and isinstance(item.get("field"), str)
                      and isinstance(item.get("reason"), str)}
     target = body["adaptation"].get("refinement")
-    off_limits = {item["term"] for item in plan["gap"]} | set(lexicon["whitelist_extra"])
+    off_limits = protected_terms(plan, lexicon)
     for identity, entity in expected.items():
         after = revised.get(identity)
         if not after:
@@ -118,16 +164,27 @@ def compare_documents(body, document, plan, payload):
                     additions.append({"term": item["term"], "entity_id": identity, "field": key,
                                       "kind": "overreach", "source_field": item["source_field"]})
             if old != new:
+                if address in ordered and projected == new:
+                    continue
                 explanation = model_changes.get(address)
                 changes.append({
                     "entity_id": identity, "field": key, "category": kind, "before": old, "after": new,
                     "origin": "manual" if target and target["method"] == "manual" else "plan" if projected == new else "executor",
                     "plan_terms": [item["term"] for item in applied],
                     "rule_refs": sorted({ref for item in applied for ref in item["rule_refs"]}),
-                    "evidence_refs": [ref for item in applied for ref in item["evidence_refs"]],
+                    "evidence_refs": [ref for item in applied for ref in item["evidence_refs"]]
+                                     + (title_evidence.get(address, []) if projected == new else []),
                     "model_explanation": {"status": "unreviewed", "text": explanation} if explanation else None,
                 })
     for identity in original.keys() - revised.keys():
+        if identity in omitted and identity not in expected:
+            item = omitted[identity]
+            changes.append({"entity_id": identity, "field": item["field"], "category": "experience",
+                            "before": item["text"], "after": None, "origin": "plan", "plan_terms": [],
+                            "rule_refs": [], "evidence_refs": [
+                                {"entity_id": identity, "field": item["field"], "source_refs": item["source_refs"]},
+                            ] if item["source_refs"] else [], "model_explanation": None})
+            continue
         changes.append({"entity_id": identity, "field": None, "category": "skills" if identity not in expected else "facts",
                         "before": original[identity]["values"], "after": None, "origin": "plan" if identity not in expected else "executor",
                         "plan_terms": [], "rule_refs": [], "evidence_refs": [], "model_explanation": None})
@@ -183,22 +240,14 @@ def adaptation_result(body, plan, payload):
                              "covered": bool(matches), "evidence_refs": entry["evidence_refs"]})
 
     llm = {key: rule for key, rule in rules.items() if rule["method"] in {"llm", "mixed"}}
-    model = {}
-    for item in payload["findings"]:
-        key = item.get("rule_id")
-        if (isinstance(key, str) and key in llm and item.get("status") in ("pass", "weak", "fail")
-                and isinstance(item.get("message"), str) and item["message"].strip()):
-            model[key] = {"rule_id": key, "status": item["status"], "message": item["message"][:2000],
-                          "revision_id": llm[key]["revision_id"], "verification": "unreviewed"}
+    model = model_assessments(payload["findings"], rules)
     semantic = [model.get(key, {"rule_id": key, "status": "not_run", "revision_id": rule["revision_id"],
                                 "verification": "unreviewed"}) for key, rule in llm.items()]
     human_rules = {key: rule["statement"] for key, rule in rules.items()
                    if (rule["method"] == "human" and key not in SYSTEM_CHECKS) or (manual and key in llm)}
-    model_blocked = not manual and any(entry["status"] in {"fail", "not_run"} and
-                                      llm[entry["rule_id"]]["severity"] == "required" for entry in semantic)
     return {
         "document_hash": checksum(document), "plan_id": plan["plan_id"], "approval_hash": plan["approval_hash"],
-        "status": "fail" if model_blocked else severity(item["severity"] for item in findings),
+        "status": review_status(findings, semantic, rules, manual=manual),
         "findings": findings, "semantic": semantic, "human_rules": human_rules,
         "changes": changes, "additions": additions, "coverage": coverage,
     }

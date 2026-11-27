@@ -1,16 +1,19 @@
 """Сквозные проверки исходных материалов и входной проверки резюме."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
 import json
 
 from fastapi.testclient import TestClient
 import pytest
+from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, canonical, new_id
 from foundary.demand.domain.workspace import vacancy_record
 from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
+from foundary.demand.infrastructure.hh import HhVacancyReader
 from foundary.resumes.application.adaptation_inputs import (
     AdaptationSelection, PrepareAdaptationInputs, PrepareAdaptationInputsUseCase,
 )
@@ -200,16 +203,17 @@ def model_material(definition, document):
     return text.encode(), payload
 
 
-def completed_draft(import_flow, contract, *, weak_achievement=False, structure=None):
+def completed_draft(import_flow, contract, *, weak_achievement=False, structure=None, preserve_experience=False):
     client, provider, worker, replies = import_flow
     definition, document = deepcopy(contract)
-    achievements = (entry for entry in document["entities"] if entry["type"] == "achievement")
-    for index, entity in enumerate(achievements, 1):
-        entity["values"]["text"] = ("Повысил стабильность." if weak_achievement else
-                                    f"Устранил {index} ошибки в очереди «Заявки» с помощью ключа идемпотентности.")
-    projects = [entry for entry in document["entities"] if entry["type"] == "project"]
-    if not weak_achievement and len(projects) > 1:
-        projects[1]["values"]["technologies"] = ["Python"]
+    if not preserve_experience:
+        achievements = (entry for entry in document["entities"] if entry["type"] == "achievement")
+        for index, entity in enumerate(achievements, 1):
+            entity["values"]["text"] = ("Повысил стабильность." if weak_achievement else
+                                        f"Устранил {index} ошибки в очереди «Заявки» с помощью ключа идемпотентности.")
+        projects = [entry for entry in document["entities"] if entry["type"] == "project"]
+        if not weak_achievement and len(projects) > 1:
+            projects[1]["values"]["technologies"] = ["Python"]
     content, payload = model_material(definition, document)
     source = upload(client, content).json()
     body = start_parse(client, source, structure or prepared_structure(client, contract), provider)
@@ -382,9 +386,9 @@ def test_adaptation_freezes_reviewed_inputs_and_rejects_conflicts(db, import_flo
     assert restored["body"] == body and restored["checksum"] == snapshot.checksum
 
 
-def setup_adaptation(import_flow, contract, policy="honest", *, structure=None):
+def setup_adaptation(import_flow, contract, policy="honest", *, structure=None, preserve_experience=False):
     client, provider, worker, replies = import_flow
-    draft = completed_draft(import_flow, contract, structure=structure)
+    draft = completed_draft(import_flow, contract, structure=structure, preserve_experience=preserve_experience)
     if contract[0]["profession_key"] == "it":
         review = client.post(f"/api/resume-imports/drafts/{draft['draft_id']}/reviews", json={
             "request_id": new_id(), "connection_id": provider["connection_id"],
@@ -393,7 +397,8 @@ def setup_adaptation(import_flow, contract, policy="honest", *, structure=None):
         replies.append({"scores": [{"rule_id": "CR-006", "status": "pass"}], "findings": []})
         assert worker.run_one()
     human_review(client, draft, "pass")
-    assert acceptance(client, read_draft(client, draft["draft_id"]), acknowledge_weak=True).is_success
+    accepted = acceptance(client, read_draft(client, draft["draft_id"]), acknowledge_weak=True)
+    assert accepted.is_success, accepted.text
     response = client.post("/api/demand/workspaces/sample", json={"source": "text", "value": "Kafka Python"})
     assert response.is_success, response.text
     workspace = response.json()
@@ -472,20 +477,22 @@ def test_adaptation_checks_then_accepts_once(db, tmp_path, import_flow, contract
     document = deepcopy(prepared["stages"][0]["input"]["plan"]["generation_document"])
     if alter_fact:
         document["entities"][0]["values"]["name"] = "Чужое имя"
-    replies.append({"document": document, "changes": [], "findings": []})
+    edits = [{"entity_id": document["entities"][0]["id"], "field": "name", "value": "Чужое имя",
+              "reason": "Проверка защищённого поля."}] if alter_fact else []
+    replies.append({"edits": edits, "findings": []})
     assert worker.run_one()
     finished = client.get(path).json()
     review_path = f"/api/adaptations/{prepared['operation_id']}/review"
+    assert finished["acceptance"] is None
+    if alter_fact:
+        assert finished["status"] == "failed"
+        assert finished["attempts"][0]["error_code"] == "EXECUTOR_RESPONSE_INVALID"
+        return
     report = client.get(review_path).json()
     assert finished["status"] == "waiting_decision"
-    assert finished["acceptance"] is None
     decision = adaptation_decision(finished, "accept")
     blocked = client.post(path + "/decisions", json=decision)
     assert blocked.status_code == 409, blocked.text
-    if alter_fact:
-        assert blocked.json()["code"] == "ADAPTATION_REVIEW_BLOCKED"
-        assert any(finding["rule_id"] == "EV-002" for finding in report["body"]["findings"])
-        return
     assert blocked.json()["code"] == "ADAPTATION_REVIEW_REQUIRED"
     human = client.post(review_path, json={"result_id": report["result_id"], "expected_revision": finished["revision"],
                                           "status": "pass", "reason": "Проверены исходные сведения и формулировки"})
@@ -577,7 +584,7 @@ def test_adaptation_modes_accept_it_and_teaching_with_both_adapters(
     assert started.is_success, started.text
     document = deepcopy(plan["generation_document"])
     findings = [{"rule_id": "CR-006", "status": "pass", "message": "Формулировка отражает исходный опыт."}] if has_it else []
-    payload = {"document": document, "changes": [], "findings": findings}
+    payload = {"edits": [], "findings": findings}
     if engine == "codex":
         lease = runner.claim(worker_id, ("resume_proposal",))
         assert lease.authority.operation_id == pending["operation_id"]
@@ -610,7 +617,7 @@ def test_adaptation_refinement_isolated_and_regeneration_explicit(db, tmp_path, 
     path = f"/api/operations/{pending['operation_id']}"
     assert client.post(path + "/decisions", json=adaptation_decision(pending, "approve")).is_success
     document = pending["stages"][0]["input"]["plan"]["generation_document"]
-    replies.append({"document": document, "changes": [], "findings": []})
+    replies.append({"edits": [], "findings": []})
     assert worker.run_one()
     result = client.get(path).json()
     accept_adaptation(client, result)
@@ -650,7 +657,11 @@ def test_adaptation_refinement_isolated_and_regeneration_explicit(db, tmp_path, 
         assert services.deliver_acceptance_events.execute() == 1
         version_id = client.get(branch_path).json()["acceptance"]["version_id"]
         accepted = client.get(f"/api/versions/{version_id}").json()
-        assert accepted["parent_version_id"] == result["acceptance"]["version_id"]
+        original_url = f"/api/resume-workspace/versions/{result['acceptance']['version_id']}"
+        original = client.get(original_url).json()
+        workspace = client.get(f"/api/resume-workspace/versions/{version_id}").json()
+        assert workspace["target_key"] == original["target_key"] and workspace["root_id"] == original["root_id"]
+        assert workspace["input_version_id"] == accepted["parent_version_id"] == result["acceptance"]["version_id"]
         assert accepted["body"]["entities"] == revised["entities"]
         base = f"/api/versions/{version_id}/exports"
         issued = client.post(base + "/markdown")
@@ -704,21 +715,23 @@ def test_adaptation_overreach_applies_only_to_planned_placement(import_flow, con
     assert client.post(path + "/decisions", json=adaptation_decision(pending, "approve")).is_success
     plan = pending["stages"][0]["input"]["plan"]
     item = next(item for item in plan["inject"] if item["term"] == "kafka")
-    document = deepcopy(plan["generation_document"])
     if misplaced:
-        target = next(entry for entry in document["entities"] if entry["type"] == "outcome" and entry["id"] != item["target_entity_id"])
+        target = next(entry for entry in plan["generation_document"]["entities"]
+                      if entry["type"] == "outcome" and entry["id"] != item["target_entity_id"])
         field = "text"
     else:
-        target = next(entry for entry in document["entities"] if entry["id"] == item["target_entity_id"])
+        target = next(entry for entry in plan["generation_document"]["entities"] if entry["id"] == item["target_entity_id"])
         field = item["target_field"]
-    target["values"][field] = target["values"].get(field, "") + " Kafka."
-    replies.append({"document": document, "changes": [], "findings": []})
+    replies.append({"edits": [{"entity_id": target["id"], "field": field,
+                              "value": target["values"].get(field, "") + " Kafka.",
+                              "reason": "Добавление из плана."}], "findings": []})
     assert worker.run_one()
-    report = client.get(f"/api/adaptations/{pending['operation_id']}/review").json()["body"]
     if misplaced:
-        assert report["status"] == "fail" and report["additions"] == []
-        assert any(item["rule_id"] == "EV-003" for item in report["findings"])
+        operation = client.get(path).json()
+        assert operation["status"] == "failed"
+        assert operation["attempts"][0]["error_code"] == "EXECUTOR_RESPONSE_INVALID"
     else:
+        report = client.get(f"/api/adaptations/{pending['operation_id']}/review").json()["body"]
         assert report["status"] in {"pass", "weak"}
         assert report["additions"] == [{"term": "kafka", "entity_id": target["id"], "field": field,
                                        "kind": "overreach", "source_field": "description"}]
@@ -734,12 +747,162 @@ def test_adaptation_cancelled_attempt_rejects_late_generation_and_acceptance(db,
     lease = queue.claim("cancel-test", ("resume_proposal",))
     queue.start(lease.authority)
     assert client.post(path + "/cancel", json=AUDIT).is_success
-    document = pending["stages"][0]["input"]["plan"]["generation_document"]
     with pytest.raises(ApplicationError) as error:
-        queue.complete(lease.authority, model_result(lease, canonical({"document": document, "changes": [], "findings": []})))
+        queue.complete(lease.authority, model_result(lease, canonical({"edits": [], "findings": []})))
     assert error.value.code == "OPERATION_CANCELLED"
     queue.acknowledge_cancel(lease.authority)
     response = client.post(path + "/decisions", json=adaptation_decision(pending, "accept"))
     assert response.json()["code"] == "OPERATION_CANCELLED", response.text
     cancelled = client.get(path).json()
     assert cancelled["status"] == "cancelled" and cancelled["acceptance"] is None
+
+
+def test_workspace_groups_exact_vacancy_and_preserves_archived_links(db, tmp_path, import_flow, contracts, monkeypatch):
+    client, _, worker, replies = import_flow
+    draft, _, request = setup_adaptation(import_flow, contracts[1])
+    source_id = draft["draft_id"]
+    root_id = draft["document"]["resume_id"]
+    workspace_url = "/api/resume-workspace"
+    row = vacancy_record("clickhouse", "local/430", "430", "Инженер по качеству", "Пример", None,
+                         {"key_skills": "Python", "description": "Python и проверка данных."})
+    monkeypatch.setattr(ClickHouseVacancyReader, "sample", lambda *args, **kwargs: ([row], 1))
+    services = build_services(db, tmp_path)
+
+    def generate(mode):
+        sample = client.post("/api/demand/workspaces/sample", json={"source": mode, "value": {"id": "430", "url": "https://hh.ru/vacancy/430"}.get(mode, ""), "min_df": 1})
+        assert sample.is_success, sample.text
+        frozen = client.post(f"/api/demand/workspaces/{sample.json()['workspace_id']}/snapshot", json={"revision": 1})
+        assert frozen.is_success, frozen.text
+        op = prepare_adaptation(client, {**request, "demand_snapshot_id": frozen.json()["snapshot_id"],
+                                         "policy": None if mode == "niche" else "honest"})
+        path = f"/api/operations/{op['operation_id']}"
+        assert client.post(path + "/decisions", json=adaptation_decision(op, "approve")).is_success
+        replies.append({"edits": [], "findings": []})
+        assert worker.run_one()
+        return path
+
+    def accept(path):
+        accept_adaptation(client, client.get(path).json())
+        assert services.deliver_acceptance_events.execute() == 1
+        return client.get(path).json()["acceptance"]["version_id"]
+
+    niche = accept(generate("niche"))
+    first = accept(generate("id"))
+
+    # Открытие той же вакансии из выдачи и по ссылке ведёт к одной группе.
+    linked = vacancy_record("url", "430", "430", row["title"], row["employer"], None, row["fields"])
+    monkeypatch.setattr(HhVacancyReader, "resolve", lambda *args: linked)
+    pending = generate("url")
+    root_url = f"{workspace_url}/resumes/{root_id}"
+    version_url = f"{workspace_url}/versions/{first}"
+    entities = [{key: entity[key] for key in ("id", "type", "values")} for entity in deepcopy(draft["document"]["entities"])]
+    next(item for item in entities if item["type"] == "person")["values"]["name"] = "Уточнённое имя"
+    revision = client.post(f"/api/resume-imports/drafts/{source_id}/revisions",
+                           json={"sections": draft["document"]["sections"], "entities": entities})
+    assert revision.is_success, revision.text
+    edited_id = revision.json()["draft_id"]
+    human_review(client, read_draft(client, edited_id), "pass")
+    assert acceptance(client, read_draft(client, edited_id)).is_success
+
+    plan = prepare_adaptation(client, request)
+    assert client.put(root_url + "/archive", json={"archived": True}).is_success
+    assert client.put(root_url + "/archive", json={"archived": True}).is_success
+    assert client.get(workspace_url).json()["total"] == 0
+    assert client.get("/api/adaptations/inputs").json()["sources"] == []
+    blocked = client.post(f"/api/operations/{plan['operation_id']}/decisions", json=adaptation_decision(plan, "approve"))
+    assert blocked.json()["code"] == "RESUME_INPUT_INACTIVE", blocked.text
+    latest = accept(pending)
+    assert client.get(f"{workspace_url}/versions/{latest}").json()["archived"] is True
+    assert client.put(version_url + "/archive", json={"archived": False}).json()["code"] == "RESUME_ROOT_ARCHIVED"
+    assert client.put(root_url + "/archive", json={"archived": False}).is_success
+
+    # Действующая ссылка на публикацию сохраняет конкретную, а не последнюю версию вакансии.
+    with db.connection(write=True) as conn:
+        conn.execute("""INSERT INTO hh_publications(plan_id,resume_id,version_id,target,fingerprint,body)
+                        VALUES (%s,%s,%s,'add',%s,'{}')""", (new_id(), root_id, latest, "0" * 64))
+    with db.connection(write=True) as conn:
+        conn.execute("""
+            INSERT INTO resume_versions(version_id,resume_id,candidate_id,structure_revision_id,body,checksum,actor,reason)
+            SELECT gen_random_uuid(),gen_random_uuid(),candidate_id,structure_revision_id,'{"entities":[]}',checksum,actor,reason
+            FROM resume_versions CROSS JOIN generate_series(1,2) WHERE version_id=%s
+            RETURNING resume_id
+            """, (source_id,)).fetchall()
+        tied = conn.execute("""
+            SELECT root_id::text,updated_at FROM resume_workspace_documents
+            WHERE title='Резюме' ORDER BY updated_at DESC,root_id
+            """).fetchall()
+    assert len(tied) == 2 and tied[0]["updated_at"] == tied[1]["updated_at"]
+    for index, item in enumerate(tied, 1):
+        page = client.get(workspace_url, params={"size": 1, "page": index}).json()
+        assert page["items"][0]["root_id"] == item["root_id"] and page["total"] == 3
+    matching = client.get(workspace_url, params={"search": "качеству", "kind": "point", "page": 20, "size": 1}).json()
+    assert matching["total"] == 1 and matching["items"][0]["root_id"] == root_id and matching["page"] == 1
+    assert matching["items"][0]["target_count"] == 2
+    groups = client.get(root_url + "/groups").json()["items"]
+    assert {group["kind"]: group["active_version_id"] for group in groups} == {"source": edited_id, "niche": niche, "point": latest}
+    history = client.get(root_url + "/history", params={"kind": "point", "key": "hh:430"}).json()["items"]
+    assert [item["version_id"] for item in history] == [latest, first]
+    assert all(item["input_version_id"] == source_id for item in history)
+
+    latest_url = f"{workspace_url}/versions/{latest}"
+    assert client.put(latest_url + "/archive", json={"archived": True}).is_success
+    assert client.put(root_url + "/archive", json={"archived": True}).is_success
+    assert client.put(root_url + "/archive", json={"archived": False}).is_success
+    archive = client.get(workspace_url, params={"archived": True}).json()["items"]
+    assert len(archive) == 1 and archive[0]["archived_count"] == 1 and not archive[0]["root_archived"]
+    groups = client.get(root_url + "/groups").json()["items"]
+    assert next(group for group in groups if group["kind"] == "point")["active_version_id"] == first
+    deleted = client.request("DELETE", latest_url, json={"confirmed": True})
+    assert deleted.status_code == 409 and {"reason": "Публикации"} in deleted.json()["details"], deleted.text
+    assert client.get(f"/api/versions/{latest}").is_success
+    with db.connection() as conn:
+        assert conn.execute("SELECT count(*) AS total FROM hh_publications WHERE version_id=%s", (latest,)).fetchone()["total"] == 1
+
+
+def test_workspace_removes_free_source_and_preserves_shared_import(db, import_flow, contracts):
+    client, _, _, _ = import_flow
+    draft = completed_draft(import_flow, contracts[1])
+    human_review(client, draft, "pass")
+    source_id = draft["draft_id"]
+    confirmed = read_draft(client, source_id)
+    assert acceptance(client, confirmed).is_success
+
+    root_id = draft["document"]["resume_id"]
+    workspace = "/api/resume-workspace"
+    root_url = f"{workspace}/resumes/{root_id}"
+    for confirmation in (False, 1):
+        assert client.request("DELETE", root_url, json={"confirmed": confirmation}).status_code == 422
+    last_version = client.request("DELETE", f"{workspace}/versions/{source_id}", json={"confirmed": True})
+    assert last_version.status_code == 409 and "Последняя исходная версия" in last_version.text
+
+    assert client.request("DELETE", root_url, json={"confirmed": True}).is_success
+    assert client.request("DELETE", root_url, json={"confirmed": True}).status_code == 404
+    assert client.get(f"/api/versions/{source_id}").status_code == 404
+    assert client.get(f"/api/resume-imports/{draft['source_artifact_id']}").is_success
+    assert acceptance(client, confirmed).status_code == 404
+    assert client.get(f"/api/resume-imports/drafts/{source_id}").status_code == 404
+
+
+def test_workspace_delete_serializes_with_nested_snapshot_reference(db, import_flow, contracts):
+    client, _, _, _ = import_flow
+    draft = completed_draft(import_flow, contracts[1])
+    human_review(client, draft, "pass")
+    source_id = draft["draft_id"]
+    assert acceptance(client, read_draft(client, source_id)).is_success
+    root_id = draft["document"]["resume_id"]
+    delete_url = f"/api/resume-workspace/resumes/{root_id}"
+
+    def save_reference(conn, operation_id):
+        conn.execute("""
+            INSERT INTO run_snapshots(snapshot_id,operation_id,body,checksum,actor,reason)
+            VALUES (%s,%s,%s,%s,'fixture','Ссылка на версию')
+            """, (new_id(), operation_id, Jsonb({"context": {"versions": [source_id]}}), "0" * 64))
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with db.connection(write=True) as writer:
+            save_reference(writer, new_id())
+            pending = pool.submit(client.request, "DELETE", delete_url, json={"confirmed": True})
+        rejected = pending.result(timeout=10)
+
+    assert rejected.status_code == 409 and {"reason": "Операции и снимки"} in rejected.json()["details"]
+    assert client.get(f"/api/versions/{source_id}").is_success

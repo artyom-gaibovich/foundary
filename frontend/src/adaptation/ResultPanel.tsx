@@ -105,7 +105,9 @@ export function ResultPanel({ review, operation, context, pending, submitReview,
   const [status, setStatus] = useState<Status>('pass');
   const [reason, setReason] = useState('');
   const { body, human } = review;
-  const document = operation.stages[0].result?.payload.document;
+  const stage = operation.stages[0];
+  const document = stage.result?.payload.document;
+  const plan = stage.input.plan;
   const structure = context?.snapshot.body.definition;
   const canRefine = Boolean(body.status !== 'fail' && (operation.actions.includes('accept') || operation.acceptance?.status === 'delivered'));
   return <section aria-labelledby="adapt-result">
@@ -129,8 +131,13 @@ export function ResultPanel({ review, operation, context, pending, submitReview,
       {body.changes.map((change, index) => {
         const type = document?.entities.find(entity => entity.id === change.entity_id)?.type;
         const field = type && structure?.types[type]?.fields.find(item => item.key === change.field)?.label;
+        const headline = plan.headline?.entity_id === change.entity_id && plan.headline.field === change.field;
+        const jobTitle = plan.job_titles?.some(item => item.entity_id === change.entity_id && item.field === change.field
+          && item.after === change.after);
         return <article className="adapt-change" key={`${change.entity_id}-${change.field}-${index}`}>
-          <h3>{categories[change.category] ?? change.category}{change.field ? ` · ${field || change.field}` : ''}</h3>
+          <h3>{headline ? 'Заголовок резюме' : jobTitle ? 'Должность в опыте' : categories[change.category] ?? change.category}
+            {!headline && !jobTitle && change.field ? ` · ${field || change.field}` : ''}</h3>
+          {jobTitle && <p className="adapt-warning">Переформулировка · Overreach</p>}
           <div className="adapt-diff"><div><strong>Было</strong><p>{valuesText(change.before)}</p></div>
             <div><strong>Стало</strong><p>{valuesText(change.after)}</p></div></div>
           <p className="muted">{change.origin === 'manual' ? 'Ручная правка' : change.origin === 'plan' ? 'По плану' : 'Формулировка исполнителя'}

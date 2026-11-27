@@ -20,6 +20,7 @@ export function RecordsTable<Row extends GridValidRowModel>({ emptyMessage, ...p
         checkboxSelectionUnselectAllRows: 'Снять выделение строк текущей страницы',
         paginationDisplayedRows: ({ from, to, count }) =>
           count === -1 ? `${from}–${to} из более чем ${to}` : `${from}–${to} из ${count}`,
+        ...props.localeText,
       }}
       initialState={pagination} pageSizeOptions={[gridPageSize]} pagination
       disableColumnMenu disableColumnResize disableRowSelectionOnClick hideFooterSelectedRowCount

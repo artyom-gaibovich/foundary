@@ -34,7 +34,8 @@ class VacancyCollectionWorker:
             with self.catalog.connection() as catalog:
                 if phase == "collection":
                     self.store.phase(run_id, phase, "running")
-                    self._collect(run, catalog)
+                    with self.source.session() as source:
+                        self._collect(run, catalog, source)
                     self.store.phase(run_id, phase, "succeeded")
                     phase = "extraction"
                 if run["settings"]["selection_ids"]:
@@ -51,11 +52,11 @@ class VacancyCollectionWorker:
             self.store.finish(run_id)
             write_event("operation.completed", level="INFO", outcome="succeeded")
 
-    def _collect(self, run, catalog):
+    def _collect(self, run, catalog, source):
         run_id, settings = run["run_id"], run["settings"]
         hh_ids = run["search_ids"]
         if hh_ids is None:
-            hh_ids = self.source.search(settings)
+            hh_ids = source.search(settings)
             self.store.search_result(run_id, hh_ids)
         catalog.prepare()
         staged = self.store.cards(run_id)
@@ -67,7 +68,7 @@ class VacancyCollectionWorker:
             row = staged.get(hh_id)
             if row is None:
                 try:
-                    card = self.source.card(hh_id)
+                    card = source.card(hh_id)
                 except ApplicationError as error:
                     if error.code != "HH_VACANCY_UNAVAILABLE":
                         raise

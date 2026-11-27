@@ -8,12 +8,13 @@ function editable(draft: Draft): EditableResume {
   return { sections: draft.document.sections, entities: draft.document.entities.map(({ id, type, values }) => ({ id, type, values })) };
 }
 
-export function DraftPanel({ draft, view, source, connections, revision, changed, next, accepted, openView, sourceBack, onDirty, editTarget, cancelTargetEdit }: {
+export function DraftPanel({ draft, view, source, connections, revision, changed, next, accepted, openView, sourceBack, onDirty, editTarget, cancelTargetEdit, adaptable }: {
   view: 'contents' | 'review'; openView: (view: 'contents' | 'review', target?: EditTarget) => void;
   draft: Draft; source?: Source; connections: Connection[]; revision: number; changed: () => void;
   next: (id: string) => void; accepted: (version: string) => void; sourceBack: () => void; onDirty: (dirty: boolean) => void;
   cancelTargetEdit: () => void;
   editTarget?: EditTarget;
+  adaptable: boolean;
 }) {
   const [edit, setEdit] = useState<EditableResume | undefined>(() => editTarget ? editable(draft) : undefined);
   const [clarified, setClarified] = useState<string[]>([]);
@@ -194,7 +195,7 @@ export function DraftPanel({ draft, view, source, connections, revision, changed
         </div>}
       </form>}
       {view === 'review' && <div className="resume-reports">
-        {draft.accepted && <div className="resume-actions">
+        {draft.accepted && adaptable && <div className="resume-actions">
           <a href={`/adaptation?source=${draft.accepted.version_id}`}>Адаптировать эту версию</a>
         </div>}
         {!closed && gate === 'not_run' && <p className="muted" role="status">

@@ -1,0 +1,9 @@
+{
+  "id": "/",
+  "start_url": "/",
+  "name": "Foundary",
+  "short_name": "Foundary",
+  "display": "standalone",
+  "background_color": "#f5f5f5",
+  "theme_color": "#ffffff"
+}

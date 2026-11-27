@@ -246,6 +246,9 @@ class PostgresOperationCommands:
             raise ApplicationError("EXECUTOR_RESPONSE_INVALID", "В сохранённом результате нет документа резюме.")
         source = context["body"]["source_document"]
         parent_id = source.get("version_id") if isinstance(source, dict) else None
+        workspace = context["body"].get("adaptation", {}).get("workspace")
+        if workspace:
+            parent_id = workspace["input_version_id"]
         definition = context["body"]["definition"]
         if not isinstance(definition, dict) or document.get("structure_revision_id") != definition.get("revision_id"):
             raise ApplicationError("PLAN_STALE", "Структура результата не совпадает со снимком.", 409)

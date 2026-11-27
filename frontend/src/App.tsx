@@ -9,9 +9,10 @@ import { type Version } from './resumes/model';
 const OperationsPage = lazy(() => import('./operations/OperationsPage').then(module => ({ default: module.OperationsPage })));
 const DemandPage = lazy(() => import('./demand/DemandPage').then(module => ({ default: module.DemandPage })));
 const CollectionPage = lazy(() => import('./collection/CollectionPage').then(module => ({ default: module.CollectionPage })));
+const VacancyMatchesPage = lazy(() => import('./collection/VacancyMatchesPage').then(module => ({ default: module.VacancyMatchesPage })));
 const CoverLetterPage = lazy(() => import('./employer/CoverLetterPage').then(module => ({ default: module.CoverLetterPage })));
 
-type Definition = { sections: { key: string; label: string }[]; types: Record<string, { fields: { key: string; label: string; type: string }[] }> };
+type Definition = { bindings?: Record<string, string>; sections: { key: string; label: string; entity_type?: string }[]; types: Record<string, { fields: { key: string; label: string; type: string }[] }> };
 type Storage = { backend: 'pending' | 'postgres'; versions: number; demand_source: string; unavailable_references: number };
 type State<T> = { loading: boolean; value?: T; error?: string };
 const labels: Record<string, string> = { resume: 'Основные сведения', experience: 'Опыт работы', education: 'Образование', language: 'Языки', skill: 'Профессиональные навыки', contact_other: 'Дополнительные контакты', resume_specialization: 'Специализации', resume_employment_type: 'Занятость', full_name: 'Имя', company: 'Компания', position: 'Должность', name: 'Название', description: 'Описание', text: 'Достижение', technology: 'Технология', about_summary: 'О себе', about_motivation: 'Мотивация', desired_title: 'Желаемая должность', period_start: 'Начало', period_end: 'Окончание', institution: 'Учебное заведение', specialty: 'Специальность', graduation_year: 'Год окончания', level: 'Уровень', city: 'Город', phone: 'Телефон', email: 'Электронная почта', value: 'Значение', professional: 'Профессиональные навыки', personal: 'Личные сведения', skills: 'Навыки', languages: 'Языки', about: 'О себе' };
@@ -26,9 +27,10 @@ async function request<T>(url: string, signal?: AbortSignal): Promise<T> {
   return result.json();
 }
 
-function useData<T>(url: string, revision: number): State<T> {
+function useData<T>(url: string | undefined, revision: number): State<T> {
   const [state, setState] = useState<State<T>>({ loading: true });
   useEffect(() => {
+    if (!url) return;
     const controller = new AbortController();
     setState({ loading: true });
     request<T>(url, controller.signal).then(value => setState({ loading: false, value })).catch(error => {
@@ -49,6 +51,14 @@ function ResumeDocument({ version }: { version: Version }) {
   const definition = useData<{ body: Definition }>(`/api/settings/revisions/${version.body.structure_revision_id}`, 0);
   const [technical, setTechnical] = useState(false);
   const entities = new Map(version.body.entities.map(entity => [entity.id, entity]));
+  const [skillType, skillField] = (definition.value?.body.bindings?.professional_skills ?? 'skill.value').split('.');
+  const sections = definition.value?.body.sections ?? Object.keys(version.body.sections).map(key => ({ key, label: key, entity_type: key }));
+  const isSkills = (section: { key: string; entity_type?: string }) => section.entity_type === skillType || ['skill', 'skills'].includes(section.key);
+  const skills = sections.filter(isSkills).flatMap(section => (version.body.sections[section.key] ?? []).flatMap(id => {
+    const values = entities.get(id)?.values;
+    const value = values?.[skillField] ?? values?.skill ?? values?.name ?? values?.title;
+    return typeof value === 'string' ? [value] : Array.isArray(value) ? value.map(String) : [];
+  }));
   const renderEntity = (id: string, depth = 0): React.ReactNode => {
     const entity = entities.get(id);
     if (!entity || depth > 6) return <p key={id} className="error">Не удалось прочитать связанный элемент.</p>;
@@ -64,8 +74,11 @@ function ResumeDocument({ version }: { version: Version }) {
   };
   return <article className="document"><div className="document-heading"><h2>Принятая версия</h2><time dateTime={version.accepted_at}>{new Date(version.accepted_at).toLocaleString('ru-RU')}</time></div>
     <StateMessage state={definition} retry={() => window.location.reload()} />
-    <div className="resume-document-scroll" role="region" aria-label="Сведения принятой версии" tabIndex={0}>
-      {(definition.value?.body.sections ?? Object.keys(version.body.sections).map(key => ({ key, label: key }))).map(section => {
+    {skills.length > 0 && <section className="resume-skills"><h3>Навыки</h3><ul>
+      {skills.map((skill, index) => <li key={index}>{skill}</li>)}
+    </ul></section>}
+    <div aria-label="Сведения принятой версии">
+      {sections.filter(section => !isSkills(section) || skills.length === 0).map(section => {
         const ids = version.body.sections[section.key] ?? [];
         return ids.length > 0 && <details className="resume-outline" key={section.key}>
           <summary>{label(section.key, section.label)} <span>{ids.length}</span></summary>
@@ -77,13 +90,14 @@ function ResumeDocument({ version }: { version: Version }) {
   </article>;
 }
 
-type Route = 'resume' | 'demand' | 'collection' | 'adaptation' | 'cover-letter' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
+type Route = 'resume' | 'demand' | 'collection' | 'matches' | 'adaptation' | 'cover-letter' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
 const routes: Record<Route, { title: string; path: string }> = {
   resume: { title: 'Резюме', path: '/' },
   design: { title: 'Направления', path: '/profession-design' },
   professions: { title: 'Редактор направлений', path: '/settings/professions' },
   rules: { title: 'Правила и профили', path: '/settings/rules' },
   demand: { title: 'Вакансии и выборки', path: '/demand' },
+  matches: { title: 'Совпадения', path: '/vacancy-matches' },
   collection: { title: 'Сбор вакансий', path: '/vacancy-collection' },
   adaptation: { title: 'Адаптация резюме', path: '/adaptation' },
   'cover-letter': { title: 'Письмо по ссылке', path: '/cover-letter' },
@@ -119,7 +133,8 @@ export function App() {
   const [revision, setRevision] = useState(0);
   const [menu, setMenu] = useState(false);
   const status = useData<Storage>('/api/storage', revision);
-  const resumes = useData<{ versions: Version[] }>('/api/versions', revision);
+  const needsVersions = route === 'design' || route === 'cover-letter' || route === 'matches';
+  const resumes = useData<{ versions: Version[] }>(needsVersions ? '/api/versions' : undefined, revision);
   const versions = resumes.value?.versions ?? [];
   const retry = () => setRevision(value => value + 1);
   const editing = route === 'professions' || route === 'rules';
@@ -137,11 +152,10 @@ export function App() {
         initialDefinitionId={new URLSearchParams(location.search).get('direction') ?? undefined} /> : route === 'resume' ? <>
       <StateMessage state={status} retry={retry} />
       {Boolean(status.value?.unavailable_references) && <div className="notice" role="status">В исходной истории {status.value?.unavailable_references} ссылок на отсутствующие версии. <a href="/api/history/unavailable" target="_blank" rel="noreferrer">Просмотреть недоступные ссылки</a></div>}
-      <ResumeWorkspace versions={versions} versionsLoading={resumes.loading} versionsError={resumes.error}
-        revision={revision} refresh={retry} activated={status.value?.backend === 'postgres'} guard={guard}
+      <ResumeWorkspace revision={revision} refresh={retry} activated={status.value?.backend === 'postgres'} guard={guard}
         renderVersion={version => <ResumeDocument key={version.version_id} version={version} />} />
       </> : route === 'adaptation' ? <AdaptationPage /> : route === 'cover-letter'
         ? <CoverLetterPage versions={{ versions, loading: resumes.loading, error: resumes.error, refresh: retry }} />
-        : route === 'collection' ? <CollectionPage /> : <DemandPage />}
+        : route === 'matches' ? <VacancyMatchesPage versions={versions} /> : route === 'collection' ? <CollectionPage /> : <DemandPage />}
       </Suspense></main></div></div></>;
 }

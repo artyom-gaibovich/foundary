@@ -1,21 +1,59 @@
 """Один цикл исполнителя с heartbeat, прерыванием и повтором доставки ответа."""
 
 from contextvars import copy_context
+from dataclasses import replace
+import json
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from time import monotonic, sleep
+
 from psycopg import OperationalError
 
-from foundary.common import ApplicationError
+from foundary.common import ApplicationError, canonical
+from foundary.resumes.domain.parse_dates import add_current_job_end
 from foundary.runs.application.execution import StageQueue
-from foundary.runs.application.executor import ExecuteStageInput, StageExecutionError, StageExecutor
+from foundary.runs.application.executor import (
+    ExecuteStageInput, RESUME_PARSE_REPAIRABLE, StageExecutionError, StageExecutor, result_error_code,
+)
 from foundary.runs.domain.execution import HEARTBEAT, POLL
 from foundary.runtime_logging import log_context
 
-RESULT_FAILURE_KIND = {
-    "structure": "RESUME_PARSE_STRUCTURE_INVALID",
-    "evidence": "RESUME_PARSE_EVIDENCE_INVALID",
+RESUME_PARSE_INSTRUCTIONS = (
+    "Для текстового поля, в том числе описания проекта или обязанностей, скопируй один непрерывный фрагмент "
+    "исходника длиной до 4000 символов целиком в значение и в цитату. "
+    "Не объединяй разнесённые фрагменты в одно текстовое поле. "
+    "Для списка сохраняй отдельные значения и отдельные подтверждающие цитаты. "
+    "Когда точного подтверждения нет, пропусти поле и задай вопрос оператору. "
+    "Даты и числа возвращай в типах, указанных в структуре. "
+    "Для текущего места работы укажи дату окончания present и процитируй фразу «по настоящее время» из исходника."
+)
+RESUME_PARSE_CORRECTIONS = {
+    "RESUME_PARSE_EVIDENCE_INVALID": "Скопируй значения и цитаты из исходника дословно. Исключи неподтверждённые значения.",
+    "RESUME_PARSE_STRUCTURE_INVALID": "Сверь все разделы, типы записей, ключи полей и связи с definition. "
+                                      "Каждая запись должна принадлежать одному разделу или родительской записи.",
+    "RESUME_PARSE_FORMAT_INVALID": "Верни полный JSON с document, sources и questions строго по схеме из запроса.",
 }
+
+
+def resume_parse_request(value, correction, deadline):
+    stage_input = json.loads(value.input_json)
+    stage_input["instructions"] = stage_input["instructions"] + " " + RESUME_PARSE_INSTRUCTIONS
+    if correction:
+        stage_input["validation_feedback"] = RESUME_PARSE_CORRECTIONS[correction]
+    return replace(value, input_json=canonical(stage_input), deadline_seconds=max(0, deadline - monotonic()))
+
+
+def ground_resume_parse_result(value, result):
+    try:
+        envelope = json.loads(result)
+    except (ValueError, RecursionError):
+        return result
+    if not isinstance(envelope, dict) or not isinstance(envelope.get("payload"), dict):
+        return result
+    snapshot = json.loads(value.snapshot_json)
+    if add_current_job_end(envelope["payload"], snapshot["definition"], snapshot["source_document"]["text"]):
+        return canonical(envelope)
+    return result
 
 
 class StageWorker:
@@ -52,9 +90,9 @@ class StageWorker:
         stop = Event()
         responses = SimpleQueue()
 
-        def execute():
+        def execute(request):
             try:
-                result = self.executors[lease.kind].execute(value, stop)
+                result = self.executors[lease.kind].execute(request, stop)
                 responses.put((result, None) if isinstance(result, str) else (None, "EXECUTOR_RESPONSE_INVALID"))
             except StageExecutionError as error:
                 responses.put((None, error.code))
@@ -71,11 +109,25 @@ class StageWorker:
             attempt_id=authority.attempt_id, attempt_number=authority.fencing_counter, stage=lease.kind,
         ):
             context = copy_context()
-        Thread(target=context.run, args=(execute,), name=f"foundary-stage-{authority.attempt_id}", daemon=True).start()
+        resume_parse = lease.kind == "resume_parse" and json.loads(value.input_json).get("contract") == "resume-import/parse/1.0"
         try:
-            outcome = self._monitor(authority, responses, stop, deadline, expires_at, lease.lease_seconds)
-            if outcome:
-                self._persist(authority, *outcome, deadline)
+            correction = None
+            for allow_correction in (resume_parse, False):
+                request = resume_parse_request(value, correction, deadline) if resume_parse else value
+                Thread(target=context.copy().run, args=(execute, request),
+                       name=f"foundary-stage-{authority.attempt_id}", daemon=True).start()
+                outcome, expires_at = self._monitor(authority, responses, stop, deadline, expires_at, lease.lease_seconds)
+                if outcome is None:
+                    break
+                result, code = outcome
+                if resume_parse and result:
+                    result = ground_resume_parse_result(value, result)
+                if correction and code == "EXECUTOR_FAILED":
+                    code = correction
+                correction = self._persist(authority, result, code, deadline, resume_parse=resume_parse,
+                                           allow_correction=allow_correction)
+                if correction is None:
+                    break
         finally:
             stop.set()
         return True
@@ -90,8 +142,8 @@ class StageWorker:
             else:
                 if stop.is_set():
                     self._acknowledge_cancel(authority)
-                    return None
-                return outcome
+                    return None, expires_at
+                return outcome, expires_at
             if stop.is_set():
                 heartbeat_at = expires_at
                 continue
@@ -109,14 +161,18 @@ class StageWorker:
             except ApplicationError as error:
                 if error.code not in {"ATTEMPT_STALE", "OPERATION_CANCELLED"}:
                     raise
-                return None
-        return None
+                return None, expires_at
+        return None, expires_at
 
-    def _persist(self, authority, result, code, deadline):
+    def _persist(self, authority, result, code, deadline, *, resume_parse, allow_correction):
         # После потери подтверждения повторяем тот же ответ с теми же полномочиями.
+        if resume_parse and code == "EXECUTOR_RESPONSE_INVALID":
+            code = "RESUME_PARSE_FORMAT_INVALID"
         while True:
             try:
                 if code:
+                    if allow_correction and code in RESUME_PARSE_REPAIRABLE and monotonic() < deadline:
+                        return code
                     self.queue.fail(authority, code)
                 else:
                     self.queue.complete(authority, result)
@@ -132,11 +188,12 @@ class StageWorker:
                     return
                 if error.code == "ATTEMPT_STALE":
                     return
-                if error.code not in {"EXECUTOR_RESPONSE_INVALID", "DOCUMENT_INVALID", "SECRET_IN_CONTEXT"} or code:
+                validation_code = result_error_code(error)
+                if code or validation_code not in RESUME_PARSE_REPAIRABLE | {
+                    "EXECUTOR_RESPONSE_INVALID", "DOCUMENT_INVALID", "SECRET_IN_CONTEXT",
+                }:
                     raise
-                reason = next((detail.get("resume_parse_failure") for detail in error.details
-                               if detail.get("resume_parse_failure") in RESULT_FAILURE_KIND), None)
-                code = RESULT_FAILURE_KIND.get(reason, "EXECUTOR_RESPONSE_INVALID")
+                code = validation_code if validation_code in RESUME_PARSE_REPAIRABLE else "EXECUTOR_RESPONSE_INVALID"
 
     def _acknowledge_cancel(self, authority):
         try:

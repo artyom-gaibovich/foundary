@@ -13,8 +13,9 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from foundary.common import ApplicationError
+from foundary.runs.application.executor import result_error_code
 from foundary.runs.domain.connection import require_model
-from foundary.runs.domain.execution import AttemptAuthority, MAX_RESULT_BYTES
+from foundary.runs.domain.execution import AttemptAuthority, ERROR_MESSAGES, MAX_RESULT_BYTES
 from foundary.runs.domain.model_result import SUPPORTED_KINDS
 
 TOKEN_PATTERN = re.compile(rb"[a-zA-Z0-9_-]{40,128}")
@@ -91,7 +92,13 @@ def runner_routes(services, token_file):
         if action == "heartbeat":
             return {"cancel_requested": queue.heartbeat(authority)}
         if action == "complete" and body.result is not None:
-            return {"result_id": queue.complete(authority, body.result)}
+            try:
+                return {"result_id": queue.complete(authority, body.result)}
+            except ApplicationError as error:
+                code = result_error_code(error)
+                if code == error.code:
+                    raise
+                raise ApplicationError(code, ERROR_MESSAGES[code], error.status) from None
         if action == "start":
             queue.start(authority)
         elif action == "fail" and body.error_code:

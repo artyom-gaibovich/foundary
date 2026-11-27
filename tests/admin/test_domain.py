@@ -90,6 +90,40 @@ def test_resume_parse_keeps_grounded_facts_and_marks_unconfirmed_values(contract
     assert error.value.details == ({"resume_parse_failure": "evidence"},)
 
 
+def test_resume_markdown_citations_keep_literal_span_after_unescaping(contracts):
+    definition, original = contracts[1]
+    source = "name\\: Нина\nrole\\: Преподаватель \\(математика\\)"
+    values = {"name": "Нина", "role": "Преподаватель (математика)"}
+    payload = {"document": {"sections": {"personal": ["person"]}, "entities": [
+        {"id": "person", "type": "person", "values": values},
+    ]}, "sources": [{"entity_id": "person", "field": key, "quote": f"{key}: {value}"}
+                    for key, value in values.items()], "questions": []}
+    provenance = {**original, "file_format": "md"}
+    parsed = parse_resume(payload, definition, str(uuid4()), provenance, source)
+    assert parsed.document["entities"][0]["values"] == values
+    spans = [item["locator"].split(";")[0].split(":")[1:] for item in parsed.document["sources"]]
+    assert [source[int(start):int(end)] for start, end in spans] == source.splitlines()
+
+    with pytest.raises(ApplicationError):
+        parse_resume(payload, definition, str(uuid4()), {**original, "file_format": "txt"}, source)
+    values["role"] = "Директор школы"
+    with pytest.raises(ApplicationError):
+        parse_resume(payload, definition, str(uuid4()), provenance, source)
+
+
+def test_resume_text_can_be_supported_by_adjacent_quotes_only(contracts):
+    definition, original = contracts[1]
+    paragraphs = ["Преподаватель математики.", "Автор курса."]
+    payload = {"document": {"sections": {"personal": ["person"]}, "entities": [
+        {"id": "person", "type": "person", "values": {"name": "Нина", "role": "\n".join(paragraphs)}},
+    ]}, "sources": [{"entity_id": "person", "field": "name", "quote": "Нина"},
+                    *[{"entity_id": "person", "field": "role", "quote": text} for text in paragraphs]], "questions": []}
+    result = parse_resume(payload, definition, str(uuid4()), original, "Нина\n" + "\n\n".join(paragraphs))
+    assert result.document["entities"][0]["values"]["role"] == "\n".join(paragraphs)
+    with pytest.raises(ApplicationError):
+        parse_resume(payload, definition, str(uuid4()), original, "Нина\n" + "\nДругой текст.\n".join(paragraphs))
+
+
 @pytest.mark.parametrize("raw", ["{", '{"document":{}}'])
 def test_resume_parse_reports_invalid_output_format(raw):
     with pytest.raises(ApplicationError) as error:

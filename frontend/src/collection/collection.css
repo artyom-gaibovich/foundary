@@ -4,6 +4,11 @@
 .collection-page section > h2 { margin: 0 0 0.75rem; }
 .collection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .collection-page section > .collection-actions { margin-top: 0.75rem; }
+.collection-setup { min-width: 0; overflow-wrap: anywhere; }
+.collection-setup summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.collection-setup ol { margin: 0.65rem 0 0; padding-inline-start: 1.35rem; }
+.collection-setup li + li { margin-top: 0.5rem; }
+.collection-setup p { margin: 0.65rem 0 0; }
 .collection-form, .collection-run { display: grid; gap: 1rem; min-width: 0; }
 .collection-form fieldset { display: grid; gap: 0.75rem; min-width: 0; margin: 0; }
 .collection-fields { display: grid; grid-template-columns: 1fr 1.5fr; gap: 0.75rem; }

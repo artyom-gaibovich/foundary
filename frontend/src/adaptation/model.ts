@@ -18,6 +18,7 @@ export type Term = {
   enrichment_kind: string;
 };
 export type Rules = { effective_rules: { source: string; rule: { rule_id: string; statement: string; revision_id: string } }[] };
+type TitleChange = { entity_id: string; field: string; before: string | null; after: string };
 export type Plan = {
   plan_id: string; approval_hash: string; base_version_id: string; profile: string; max_skills: number; profile_guidance: string;
   mode: 'niche' | 'point'; policy: string | null; channel1_skills: Term[]; channel2_terms: Term[];
@@ -25,6 +26,9 @@ export type Plan = {
   coverage: { supported: number; lexical_matches: number; gap: number };
   generation_document: ResumeBody; evidence_locations: (Reference & { values: string[] })[];
   refinement?: { method: string; entity_id: string; field: string };
+  target_role?: string; headline?: TitleChange | null; operation_id?: string;
+  job_options?: { entity_id: string; title: string; company?: string | null }[];
+  job_titles?: TitleChange[];
 };
 export type Change = {
   entity_id: string; field: string | null; category: string; before: unknown; after: unknown;

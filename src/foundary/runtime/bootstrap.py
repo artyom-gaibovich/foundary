@@ -24,6 +24,9 @@ from foundary.resumes.application.adaptation import PrepareAdaptationPlanUseCase
 from foundary.resumes.application.adaptation_refinement import RefineAdaptationUseCase, RegenerateAdaptationUseCase
 from foundary.resumes.infrastructure.adaptation_review import PostgresAdaptationReviews, insert_report
 from foundary.common import ApplicationError
+from foundary.demand.application.vacancy_matches import MatchWorker
+from foundary.demand.infrastructure.matches import MatchStore
+from foundary.demand.infrastructure.web_push import WebPush
 from foundary.resumes.application.accept import AcceptVersionUseCase
 from foundary.resumes.application.accept_result import AcceptResumeResultUseCase
 from foundary.resumes.application.read import ReadVersionsUseCase
@@ -124,6 +127,8 @@ class Services:
     read_file: ReadFileUseCase
     read_vacancies: ReadVacanciesUseCase
     demand: DemandWorkspaces
+    vacancy_matches: MatchStore
+    vacancy_push: WebPush
     collection: PostgresCollectionStore
     collection_connection: Callable
     read_unavailable: ReadUnavailableUseCase
@@ -168,9 +173,16 @@ def build_collection_worker(db):
     demand = DemandWorkspaces(ClickHouseVacancyReader(), HhVacancyReader(), PostgresDemandStore(db))
     extraction = DirectionExtraction(store, demand.selection, demand.prompt,
                                      partial(collection_connection, connections), provider.generate)
-    source = HhCollectionSource(os.environ.get("FOUNDARY_HH_COLLECTION_TOKEN_FILE"),
-                                os.environ.get("FOUNDARY_HH_COLLECTION_USER_AGENT"))
+    source = HhCollectionSource(os.environ.get("FOUNDARY_HH_SESSION_FILE", "secrets/admin-runtime/hh_session.json"))
     return VacancyCollectionWorker(store, source, ClickHouseCollectionCatalog(), extraction)
+
+
+def build_match_worker(db):
+    connections, _, provider = build_provider(db)
+    return MatchWorker(
+        MatchStore(db), PostgresVersionReader(db).get, PostgresDemandStore(db).selection,
+        partial(collection_connection, connections), provider.generate, WebPush.from_environment(),
+    )
 
 
 def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
@@ -244,6 +256,8 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
         read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
         read_vacancies=ReadVacanciesUseCase(vacancies),
         demand=demand,
+        vacancy_matches=MatchStore(db),
+        vacancy_push=WebPush.from_environment(),
         collection=collection,
         collection_connection=partial(collection_connection, connections),
         read_unavailable=ReadUnavailableUseCase(run_reader),

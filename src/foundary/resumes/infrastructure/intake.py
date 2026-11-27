@@ -209,6 +209,8 @@ class PostgresResumeReviewWriter:
         with self.db.connection(write=True) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("resume-decision/" + decision_id,))
             lock_draft(conn, draft_id)
+            if conn.execute("SELECT 1 FROM deleted_resume_versions WHERE version_id=%s", (draft_id,)).fetchone():
+                raise ApplicationError("VERSION_NOT_FOUND", "Версия удалена.", 404)
             accepted = accepted_input(conn, draft_id)
             if accepted:
                 saved = conn.execute("SELECT reason FROM resume_versions WHERE version_id=%s", (draft_id,)).fetchone()

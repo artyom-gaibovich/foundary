@@ -9,6 +9,7 @@ METHODS = ("deterministic", "llm", "mixed", "human")
 DETECTORS = ("required_fields", "reference_integrity", "date_order", "skill_cap", "fact_preservation")
 PROFILES = {"balance": "Сбалансированная подача", "techie": "Технический акцент", "monster": "Плотная подача"}
 POLICIES = ("honest", "augment", "overreach")
+JOB_TITLES_RULE = "JOB-TITLES"
 KEY = re.compile(r"^[a-z][a-z0-9_]{0,79}$")
 RULE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 
@@ -73,7 +74,17 @@ def validate_rule(rule, path):
     if rule["rule_id"] in ("CR-006", "LOG-001"):
         check(method != "deterministic", path + ".check_method", "Смысловая оценка требует модельной или ручной проверки.")
     parameters = rule["parameters"]
-    if detector == "skill_cap":
+    if rule["rule_id"] == JOB_TITLES_RULE:
+        check(method == "deterministic" and detector == "fact_preservation", path + ".check_method",
+              "Для замен должностей выберите детектор сохранения фактов.")
+        record(parameters, ("titles",), ("titles",), path + ".parameters")
+        titles = parameters["titles"]
+        check(isinstance(titles, dict) and len(titles) <= 50, path + ".parameters.titles",
+              "Укажите не больше 50 замен должности.")
+        for entity_id, title in titles.items():
+            require_uuid(entity_id)
+            text_value(title, path + ".parameters.titles." + entity_id, 200)
+    elif detector == "skill_cap":
         record(parameters, ("max_skills",), ("max_skills",), path + ".parameters")
         cap = parameters["max_skills"]
         check(type(cap) is int and 1 <= cap <= 500, path + ".parameters.max_skills", "Укажите целое число от 1 до 500.")

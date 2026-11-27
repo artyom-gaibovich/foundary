@@ -14,6 +14,7 @@ type LinkVacancy = {
   key_skills: string | null;
   experience: string | null;
 };
+type NotificationMatch = { id: string; versionId: string };
 type Match = { demandId: string; vacancyKey: string; versionId: string };
 type VersionState = { versions: Version[]; loading: boolean; error?: string; refresh: () => void };
 type Snapshot = { body: { vacancies: VacancyCard[] } };
@@ -32,6 +33,10 @@ function readMatch(params: URLSearchParams): Match | null {
 export function CoverLetterPage({ versions }: { versions: VersionState }) {
   const [params, setParams] = useState(() => new URLSearchParams(location.search));
   const operation = params.get('operation');
+  const notificationId = params.get('match_id') ?? '';
+  const versionId = params.get('version_id') ?? '';
+  const notification = /^[0-9]{1,20}$/.test(notificationId) && uuid.test(versionId)
+    ? { id: notificationId, versionId } : undefined;
   const hasMatch = ['demand_id', 'vacancy_key', 'version_id'].some(key => params.has(key));
   const match = hasMatch ? readMatch(params) : null;
 
@@ -46,20 +51,20 @@ export function CoverLetterPage({ versions }: { versions: VersionState }) {
     <h1>Письмо по ссылке</h1>
     {operation && uuid.test(operation) ? <CoverLetterResult operationId={operation} onReset={() => open()} />
       : <>
-        {(operation || hasMatch && !match) && <Feedback error>Ссылка на письмо или совпадение неполная. Можно начать по ссылке на вакансию.</Feedback>}
-        <CoverLetterForm key={params.toString()} match={match} versions={versions} onStarted={open} />
+        {(operation || hasMatch && !match && !notification) && <Feedback error>Ссылка на письмо или совпадение неполная. Можно начать по ссылке на вакансию.</Feedback>}
+        <CoverLetterForm key={params.toString()} match={match} notification={notification} versions={versions} onStarted={open} />
       </>}
   </div>;
 }
 
-function CoverLetterForm({ match, versions, onStarted }: {
-  match: Match | null; versions: VersionState; onStarted: (id: string) => void;
+function CoverLetterForm({ match, notification, versions, onStarted }: {
+  match: Match | null; notification?: NotificationMatch; versions: VersionState; onStarted: (id: string) => void;
 }) {
-  const [source, setSource] = useState<'link' | 'text' | 'match'>(match ? 'match' : 'link');
+  const [source, setSource] = useState<'link' | 'text' | 'match' | 'notification'>(notification ? 'notification' : match ? 'match' : 'link');
   const [url, setUrl] = useState('');
   const [description, setDescription] = useState('');
   const [vacancy, setVacancy] = useState<LinkVacancy>();
-  const [versionId, setVersion] = useState(match?.versionId ?? '');
+  const [versionId, setVersion] = useState(notification?.versionId ?? match?.versionId ?? '');
   const [connectionId, setConnection] = useState('');
   const [pending, setPending] = useState<'preview' | 'launch'>();
   const [linkError, setLinkError] = useState('');
@@ -69,13 +74,15 @@ function CoverLetterForm({ match, versions, onStarted }: {
   const connections = useResource<{ connections: Connection[] }>('/api/connections', revision);
   const snapshot = useResource<Snapshot>(source === 'match' && match
     ? `/api/demand/snapshots/${match.demandId}` : undefined, revision);
+  const notified = useResource<{ card: LinkVacancy }>(source === 'notification' && notification
+    ? '/api/vacancy-matches/' + notification.id : undefined, revision);
   const matched = snapshot.value?.body.vacancies.find(item => item.key === match?.vacancyKey);
   const selectedVersion = versions.versions.find(item => item.version_id === versionId)
     ?? (!versionId && versions.versions.length === 1 ? versions.versions[0] : undefined);
   const options = connections.value?.connections ?? [];
   const selectedConnection = options.find(item => item.connection_id === connectionId)
     ?? (!connectionId && options.length === 1 ? options[0] : undefined);
-  const ready = source === 'match' ? Boolean(matched) : source === 'text'
+  const ready = source === 'notification' ? Boolean(notified.value?.card) : source === 'match' ? Boolean(matched) : source === 'text'
     ? Boolean(description.trim()) : Boolean(vacancy);
 
   async function loadVacancy() {
@@ -108,7 +115,7 @@ function CoverLetterForm({ match, versions, onStarted }: {
       ? { demand_id: saved.demandId, vacancy_key: saved.vacancyKey, connection_id, kind: 'cover_letter' }
       : { connection_id, vacancy: source === 'text'
         ? { source: 'text', description: description.trim(), url: originalVacancyLink(url) }
-        : vacancy };
+        : source === 'notification' ? notified.value?.card : vacancy };
     const path = `/api/versions/${selectedVersion.version_id}/employer${saved ? '' : '/cover-letter'}`;
     const key = path + JSON.stringify(body);
     const id = request.current?.key === key ? request.current.id : crypto.randomUUID();
@@ -134,7 +141,7 @@ function CoverLetterForm({ match, versions, onStarted }: {
   return <form className="cover-letter-flow" onSubmit={submit} noValidate>
     <section className="cover-letter-section" aria-labelledby="letter-vacancy-heading">
       <h2 id="letter-vacancy-heading">Вакансия</h2>
-      {source !== 'match' && <FormField fullWidth type="url" label="Ссылка на вакансию hh.ru"
+      {(source === 'link' || source === 'text') && <FormField fullWidth type="url" label="Ссылка на вакансию hh.ru"
         placeholder="https://hh.ru/vacancy/…" value={url} disabled={Boolean(pending)}
         slotProps={{ htmlInput: { maxLength: 2048, autoCapitalize: 'none', inputMode: 'url' } }}
         onChange={event => { setUrl(event.target.value); setVacancy(undefined); setLinkError(''); }} />}
@@ -154,6 +161,12 @@ function CoverLetterForm({ match, versions, onStarted }: {
       </>}
       {source === 'link' && vacancy && <VacancyPreview title={vacancy.title} employer={vacancy.employer}
         description={vacancy.description} skills={vacancy.key_skills} />}
+      {source === 'notification' && <>
+        {notified.loading && !notified.value && <p role="status">Загружаем карточку совпадения…</p>}
+        {notified.error && <Feedback error retry={() => refresh(value => value + 1)}>{notified.error}</Feedback>}
+        {notified.value && <VacancyPreview title={notified.value.card.title} employer={notified.value.card.employer}
+          description={notified.value.card.description} skills={notified.value.card.key_skills} />}
+      </>}
       {source === 'match' && <>
         {snapshot.loading && !matched && <p role="status">Загружаем сохранённую вакансию…</p>}
         {snapshot.error && <Feedback error retry={() => refresh(value => value + 1)}>{snapshot.error}</Feedback>}

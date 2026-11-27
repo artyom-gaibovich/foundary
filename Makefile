@@ -289,17 +289,30 @@ hh-publish: ## Публикация резюме в analysis.publication (VERSIO
 
 # hh-login: интерактивный вход на hh.ru в окне браузера → сессия secrets/hh_session.json.
 # Нужен для живого прогона hh-publish --apply: запросы к hh идут под cookie-сессией.
-hh-login: ## Интерактивный вход на hh.ru (сессия secrets/hh_session.json)
+hh-login: ## Интерактивный вход на hh.ru для сбора вакансий и публикации резюме
 	@set -a; . ./.env 2>/dev/null; set +a; \
 		./.venv/bin/python tools/publish/login.py
+
+.PHONY: hh-collection-up
+
+hh-collection-up: ## Запустить сборщик вакансий или применить его настройки из .env
+	@set -e; \
+	image=$$(docker inspect --format '{{.Image}}' foundary-admin-api); \
+	ADMIN_APP_IMAGE="$$image" $(COMPOSE_DB) up -d --no-deps --no-build --pull never foundary-vacancy-collection
 
 .PHONY: admin-up admin-stop admin-migrate admin-analyze admin-copy admin-verify admin-cutover admin-backup admin-restore admin-test
 
 admin-up: ## Безопасный старт админки и ClickHouse без старого TRUNCATE-init
-	$(COMPOSE_DB) up -d --build foundary-clickhouse foundary-admin-api foundary-admin-worker
+	@set -e; \
+	collection=$$($(COMPOSE_DB) --profile vacancy-collection ps --status running --status restarting --services foundary-vacancy-collection); \
+	if [ -z "$$collection" ]; then \
+		services=$$($(COMPOSE_DB) config --services); \
+		collection=$$(printf '%s\n' "$$services" | grep -x foundary-vacancy-collection || true); \
+	fi; \
+	$(COMPOSE_DB) up -d --build foundary-clickhouse foundary-admin-api foundary-admin-worker $$collection
 
-admin-stop: ## Остановить админку и PostgreSQL, сохранив постоянные тома
-	$(COMPOSE_DB) stop foundary-admin-worker foundary-admin-api foundary-postgres
+admin-stop: ## Остановить админку, сбор вакансий и PostgreSQL, сохранив постоянные тома
+	$(COMPOSE_DB) --profile vacancy-collection stop foundary-vacancy-collection foundary-admin-worker foundary-admin-api foundary-postgres
 
 admin-migrate: ## Применить неразрушающие миграции PostgreSQL
 	$(COMPOSE_DB) run --rm --no-deps foundary-postgres-init

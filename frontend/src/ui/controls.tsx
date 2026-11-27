@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import Button, { type ButtonProps } from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -91,5 +91,27 @@ export function ConfirmAction({ title, children, onClose, onConfirm, label, dang
       <ActionButton autoFocus disabled={pending} onClick={onClose}>Отмена</ActionButton>
       <ActionButton variant="contained" disabled={pending} color={danger ? 'error' : 'primary'} onClick={onConfirm}>{label}</ActionButton>
     </DialogActions>
+  </Dialog>;
+}
+
+
+export function WorkspaceDialog({ title, navigation, children, onClose }: {
+  title: string; navigation?: ReactNode; children: ReactNode; onClose: () => void;
+}) {
+  const titleId = useId();
+  const compact = useCompact();
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Если действие исчезло при смене содержимого, клавиатура остаётся в диалоге.
+    if (document.activeElement === document.body) close.current?.focus({ preventScroll: true });
+  });
+  return <Dialog open disableRestoreFocus fullWidth fullScreen={compact} maxWidth="md" scroll="paper" transitionDuration={0}
+    aria-labelledby={titleId} onClose={(_, reason) => { if (reason === 'escapeKeyDown') onClose(); }}>
+    <div className="resume-dialog-heading">
+      <DialogTitle id={titleId}>{title}</DialogTitle>
+      <Button variant="outlined" size="small" autoFocus ref={close} onClick={onClose}>Закрыть</Button>
+    </div>
+    {navigation}
+    <DialogContent className="resume-dialog-content" dividers>{children}</DialogContent>
   </Dialog>;
 }

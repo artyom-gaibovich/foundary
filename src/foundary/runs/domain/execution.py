@@ -12,7 +12,7 @@ from foundary.runs.domain.snapshot import safe_context
 LEASE = timedelta(seconds=60)
 HEARTBEAT = 20
 POLL = 2
-STAGE_TIMEOUT = timedelta(seconds=300)
+STAGE_TIMEOUT = timedelta(minutes=12)
 MAX_AUTOMATIC_ATTEMPTS = 3
 MAX_RESULT_BYTES = 2 * 1024 * 1024
 

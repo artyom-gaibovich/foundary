@@ -137,7 +137,7 @@ export function AdaptationPage() {
         {(choices.loading || connectionList.loading) && <p role="status">Загружаем сохранённые входы…</p>}
         {choices.value && !choices.value.sources.length && <div className="notice">
           <p>Для адаптации нужен исходник, принятый после входной проверки.</p>
-          <a href="/?view=review">Подготовить исходную версию</a>
+          <a href="/?import=new">Подготовить исходную версию</a>
         </div>}
         {choices.value && !choices.value.demand.length && <p>Зафиксируйте <a href="/demand">выборку вакансий или точечный спрос</a>.</p>}
         {connectionList.value && !connectionList.value.connections.length && <p>Добавьте <a href="/connections">подключение исполнителя</a>.</p>}

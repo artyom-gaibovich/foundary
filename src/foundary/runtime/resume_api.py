@@ -3,10 +3,11 @@
 import base64
 import binascii
 import json
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from foundary.common import ApplicationError, view_json
@@ -15,6 +16,7 @@ from foundary.resumes.application.parse import ParseResumeInput
 from foundary.resumes.application.review import (
     AcceptResumeInput, RecordHumanReviewInput, ReviewResumeInput, ReviseResumeInput,
 )
+from foundary.resumes.application.workspace import WorkspaceQuery
 from foundary.resumes.application.sources import ImportSourceInput
 from foundary.runtime.resume_export_api import export_routes
 
@@ -181,4 +183,65 @@ def resume_routes(services):
     routes = APIRouter()
     routes.include_router(import_routes(services))
     routes.include_router(export_routes(services.exports))
+    routes.include_router(workspace_routes(services))
+    return routes
+
+
+WorkspaceKind = Literal["source", "niche", "point", "unknown"]
+
+
+class WorkspaceArchiveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    archived: bool
+
+
+class WorkspaceDeleteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    confirmed: bool
+
+    @field_validator("confirmed")
+    @classmethod
+    def require_confirmation(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("Подтвердите окончательное удаление.")
+        return value
+
+
+def workspace_routes(services):
+    routes = APIRouter(prefix="/api/resume-workspace")
+
+    @routes.get("")
+    def list_workspace(search: str = Query("", max_length=200), direction: UUID | None = None,
+                       kind: WorkspaceKind | None = None, archived: bool = False, oldest_first: bool = False,
+                       page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100)):
+        query = WorkspaceQuery(search, str(direction) if direction else None, kind, archived, oldest_first, page, size)
+        return view(services.workspace_reader.list(query))
+
+    @routes.get("/candidates")
+    def candidates():
+        return {"items": view(services.workspace_reader.candidates())}
+
+    @routes.get("/resumes/{resume_id}/groups")
+    def groups(resume_id: UUID, archived: bool = False, page: int = Query(1, ge=1)):
+        return view(services.workspace_reader.groups(str(resume_id), archived, page))
+
+    @routes.get("/resumes/{resume_id}/history")
+    def history(resume_id: UUID, kind: WorkspaceKind, key: str = Query("", max_length=200),
+                page: int = Query(1, ge=1)):
+        return view(services.workspace_reader.history(str(resume_id), kind, key, page))
+
+    @routes.get("/versions/{version_id}")
+    def version(version_id: UUID):
+        return view(services.workspace_reader.version(str(version_id)))
+
+    @routes.put("/{scope}/{object_id}/archive")
+    def archive(scope: Literal["resumes", "versions"], object_id: UUID, body: WorkspaceArchiveBody):
+        services.workspace_writer.set_archived(str(object_id), version=scope == "versions", archived=body.archived)
+        return {"archived": body.archived}
+
+    @routes.delete("/{scope}/{object_id}")
+    def delete(scope: Literal["resumes", "versions"], object_id: UUID, body: WorkspaceDeleteBody):
+        services.workspace_writer.delete(str(object_id), version=scope == "versions")
+        return {"deleted": True}
+
     return routes

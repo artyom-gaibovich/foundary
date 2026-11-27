@@ -4,7 +4,7 @@ from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, checksum, new_id
 from foundary.resumes.domain.adaptation_plan import OPERATION_KIND
-from foundary.resumes.domain.adaptation_result import adaptation_result
+from foundary.resumes.domain.adaptation_result import adaptation_result, restore_semantic_warnings
 
 
 def insert_report(conn, operation_id, snapshot, stage, result_id, payload, actor):
@@ -19,11 +19,28 @@ def insert_report(conn, operation_id, snapshot, stage, result_id, payload, actor
               checksum({**body, "attempt_id": str(result_id)}), actor))
 
 
-def require_adaptation_review(conn, op, snapshot, result):
+def read_report(conn, operation_id, result_id=None):
     row = conn.execute("""
-        SELECT r.body, h.body AS human FROM adaptation_reviews r LEFT JOIN adaptation_human_reviews h USING (result_id)
-        WHERE operation_id=%s AND result_id=%s
-        """, (op["operation_id"], result["result_id"])).fetchone()
+        SELECT r.result_id,r.body,r.created_at,h.body AS human FROM adaptation_reviews r
+        LEFT JOIN adaptation_human_reviews h USING (result_id)
+        WHERE r.operation_id=%s AND (%s::uuid IS NULL OR r.result_id=%s)
+        ORDER BY r.created_at DESC LIMIT 1
+        """, (operation_id, result_id, result_id)).fetchone()
+    if row and any(item["status"] == "not_run" for item in row["body"]["semantic"]):
+        # Восстанавливаем оценку из исходного ответа, сохраняя записанный отчёт.
+        context = conn.execute("""
+            SELECT s.body AS snapshot, r.body#>'{payload,findings}' AS findings
+            FROM run_operations o JOIN run_snapshots s USING (snapshot_id)
+            JOIN run_results r ON r.result_id=%s WHERE o.operation_id=%s
+            AND r.body#>'{payload,findings}' @> '[{"status":"warning"}]'::jsonb
+            """, (row["result_id"], operation_id)).fetchone()
+        if context:
+            row["body"] = restore_semantic_warnings(context["snapshot"], row["body"], context["findings"])
+    return row
+
+
+def require_adaptation_review(conn, op, snapshot, result):
+    row = read_report(conn, op["operation_id"], result["result_id"])
     if not row or row["body"]["status"] == "fail" or (row["human"] and row["human"]["status"] == "fail"):
         raise ApplicationError("ADAPTATION_REVIEW_BLOCKED", "Результат содержит блокирующие замечания.", 409)
     if row["body"]["human_rules"] and not row["human"]:
@@ -36,11 +53,7 @@ class PostgresAdaptationReviews:
 
     def read(self, operation_id):
         with self.db.connection() as conn:
-            return conn.execute("""
-                SELECT r.result_id,r.body,r.created_at,h.body AS human FROM adaptation_reviews r
-                LEFT JOIN adaptation_human_reviews h USING (result_id) WHERE r.operation_id=%s
-                ORDER BY r.created_at DESC LIMIT 1
-                """, (operation_id,)).fetchone()
+            return read_report(conn, operation_id)
 
     def confirm(self, operation_id, result_id, expected_revision, status, reason):
         with self.db.connection(write=True) as conn:

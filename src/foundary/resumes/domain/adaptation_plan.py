@@ -4,12 +4,18 @@ from collections import defaultdict
 from copy import deepcopy
 
 from foundary.common import ApplicationError, checksum
+from foundary.resumes.domain.adaptation_focus import project_focus
 from foundary.resumes.domain.adaptation_terms import (
     build_whitelist, canonicalize, is_covered, load_skills, load_words, normalize, tokenize,
 )
+from foundary.settings.domain.rules import JOB_TITLES_RULE
 
 SECONDARY_FIELDS = ("requirements", "responsibilities", "nice_to_have", "description")
 OPERATION_KIND = "reviewed_resume_adaptation"
+TITLE_WORDS = {
+    "developer", "engineer", "programmer", "software", "разработчик", "разработчица",
+    "инженер", "программист", "программистка", "специалист",
+}
 PROFILE_GUIDANCE = {
     "balance": "Сохраняй сбалансированную подачу и исходную детализацию.",
     "techie": "Отдавай приоритет технической точности, конкретным способам выполнения и подтверждённым технологиям.",
@@ -159,7 +165,103 @@ def reference(item):
     return {key: item[key] for key in ("entity_id", "field", "source_refs")}
 
 
-def make_plan(plan_id, snapshot_id, snapshot_hash, body, assessments, source_locations, allocate_id):
+def text_field(definition, kind, key):
+    return next((field for field in definition["types"].get(kind, {}).get("fields", ())
+                 if field["key"] == key and field["type"] == "text"), None)
+
+
+def set_title(entity, field, title):
+    if len(title) > field.get("max_length", 20000) or any(character in title for character in "\r\n\x00"):
+        raise ApplicationError("ADAPTATION_TITLE_INVALID", "Укажите название должности одной строкой допустимой длины.")
+    key = field["key"]
+    before = entity["values"].get(key)
+    entity["values"][key] = title
+    return {"entity_id": entity["id"], "field": key, "before": before, "after": title}
+
+
+def apply_headline(document, definition, title):
+    if not title:
+        return None
+    bindings = definition["bindings"]
+    experience = bindings.get("experience", "").partition(".")[0]
+    for path in (bindings.get("target_role", ""), "desired_position.title", "resume.desired_title", "person.role"):
+        kind, _, key = path.partition(".")
+        field = text_field(definition, kind, key)
+        if not field or kind in {experience, "job"}:
+            continue
+        top_level = {identity for part in definition["sections"] if part["entity_type"] == kind and not part["repeatable"]
+                     for identity in document["sections"][part["key"]]}
+        if len(top_level) == 1:
+            entity = next(item for item in document["entities"] if item["id"] in top_level)
+            return set_title(entity, field, title)
+    return None
+
+
+def job_title_evidence(document, definition, jobs, source_locations, target_role, lexicon):
+    synonyms = lexicon["synonyms"]
+    markers = canonical_tokens(target_role, synonyms) - TITLE_WORDS - set(lexicon["stopwords"])
+    if not markers:
+        return {}
+
+    matches = defaultdict(list)
+    for item in source_locations:
+        if not item["experience"] or not (item["explicit"] or item["writable"]) or not item["source_refs"]:
+            continue
+        tokens = markers & canonical_tokens(" ".join(item["values"]), synonyms)
+        if tokens:
+            matches[item["entity_id"]].append((tokens, reference(item)))
+
+    child_fields = {kind: [field["key"] for field in schema["fields"] if field["type"] == "children"]
+                    for kind, schema in definition["types"].items()}
+    entities = {item["id"]: item for item in document["entities"]}
+    supported = {}
+    for identity in jobs:
+        pending, seen, covered, refs = [identity], set(), set(), []
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            entity = entities[current]
+            for tokens, ref in matches[current]:
+                covered.update(tokens)
+                refs.append(ref)
+            for field in child_fields[entity["type"]]:
+                pending.extend(entity["values"].get(field, ()))
+        if markers <= covered:
+            supported[identity] = refs
+    return supported
+
+
+def apply_job_titles(document, body, source_locations, target_role):
+    override = next((entry["rule"]["parameters"]["titles"] for entry in body["effective_rules"]["effective_rules"]
+                     if entry["rule"]["rule_id"] == JOB_TITLES_RULE), None)
+    if body["demand"]["mode"] != "point" or body["policy"] != "overreach":
+        if override:
+            raise ApplicationError("ADAPTATION_TITLE_POLICY", "Изменение должностей в опыте доступно в режиме Overreach для одной вакансии.")
+        return [], []
+    definition = body["definition"]
+    experience = definition["bindings"].get("experience", "").partition(".")[0]
+    field = text_field(definition, experience, "position")
+    jobs = {item["id"]: item for item in document["entities"]
+            if field and item["type"] == experience and item["values"].get("position")}
+    if override is not None and override.keys() - jobs.keys():
+        raise ApplicationError("ADAPTATION_TITLE_INVALID", "Выберите должность из исходного раздела опыта.")
+    options = [{"entity_id": identity, "title": item["values"]["position"], "company": item["values"].get("company")}
+               for identity, item in jobs.items()]
+    if override is not None:
+        changes = [set_title(jobs[identity], field, title.strip()) for identity, title in override.items()
+                   if title.strip() != jobs[identity]["values"]["position"]]
+        return options, changes
+
+    lexicon = adapt_lexicon(definition, body["adaptation"]["lexicon"])
+    evidence = job_title_evidence(document, definition, jobs, source_locations, target_role, lexicon)
+    changes = [{**set_title(jobs[identity], field, target_role), "evidence_refs": refs}
+               for identity, refs in evidence.items() if target_role != jobs[identity]["values"]["position"]]
+    return options, changes
+
+
+def make_plan(plan_id, snapshot_id, snapshot_hash, body, assessments, source_locations, allocate_id, *, operation_id=None):
     mode, policy = body["demand"]["mode"], body["policy"]
     resolution = body["effective_rules"]
     cap = resolution["max_skills"]
@@ -207,6 +309,15 @@ def make_plan(plan_id, snapshot_id, snapshot_hash, body, assessments, source_loc
     if mode == "niche":
         gap.sort(key=lambda item: item["df_pct"], reverse=True)
 
+    document = skills.project()
+    target_role = (body["adaptation"].get("selection", {}).get("role") or "").strip()
+    headline = apply_headline(document, body["definition"], target_role)
+    job_options, job_titles = apply_job_titles(document, body, source_locations, target_role)
+    focus = {}
+    if mode == "point" and policy == "overreach" and body["definition"]["profession_key"] == "it":
+        terms = canonical_tokens(target_role, body["adaptation"]["lexicon"]["synonyms"])
+        placements = {(item["target_entity_id"], item["target_field"]) for item in channels[2] + inject}
+        focus = project_focus(document, body["definition"], terms, placements)
     plan = {
         "plan_id": plan_id, "snapshot_id": snapshot_id, "snapshot_hash": snapshot_hash, "revision": 1,
         "base_version_id": body["source_document"]["version_id"], "mode": mode, "policy": policy,
@@ -215,11 +326,19 @@ def make_plan(plan_id, snapshot_id, snapshot_hash, body, assessments, source_loc
         "coverage": {"supported": len(channels[1]) + len(channels[2]), "gap": len(gap),
                      "lexical_matches": sum(item["lexical_match"]["covered"] for item in channels[1] + channels[2] + gap)},
         "candidates": candidates, "inject": inject, "effective_rules": resolution,
-        "generation_document": skills.project(),
+        "generation_document": document,
         "evidence_locations": [{**reference(item), "values": item["values"]} for item in source_locations
                                if item["experience"] and (item["writable"] or item["explicit"]) and any(item["values"])],
         "warnings": ["Исходная версия принята с ограничениями."] if body["adaptation"]["source_review"]["gate"] == "weak" else [],
     }
+    if target_role:
+        plan.update(target_role=target_role, headline=headline, summary_binding=body["definition"]["bindings"].get("summary"))
+    if job_options:
+        plan.update(operation_id=operation_id, job_options=job_options, job_titles=job_titles)
+    if focus:
+        plan["experience_focus"] = focus
+        if focus["omitted_achievements"]:
+            plan["warnings"].append("Отдельные достижения по фронтенду исключены из версии под серверную роль.")
     return {**plan, "approval_hash": checksum({"snapshot_hash": snapshot_hash, "plan_body": plan})}
 
 

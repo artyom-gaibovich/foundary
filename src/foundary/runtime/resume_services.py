@@ -11,6 +11,8 @@ from foundary.resumes.application.parse import ParseResumeUseCase
 from foundary.resumes.application.review import (
     AcceptResumeUseCase, RecordHumanReviewUseCase, ReviewResumeUseCase, ReviseResumeUseCase,
 )
+from foundary.resumes.application.workspace import WorkspaceReader, WorkspaceWriter
+from foundary.resumes.infrastructure.workspace import PostgresResumeWorkspaceReader, PostgresResumeWorkspaceWriter
 from foundary.resumes.application.sources import ExtractResumeSourceUseCase, ImportResumeSourceUseCase
 from foundary.resumes.domain.input_review import SOURCE_QUALITY
 from foundary.resumes.infrastructure.extraction_worker import IsolatedResumeTextExtractor
@@ -82,6 +84,8 @@ class ResumeServices:
     record_human: RecordHumanReviewUseCase
     accept: AcceptResumeUseCase
     exports: ResumeExport
+    workspace_reader: WorkspaceReader
+    workspace_writer: WorkspaceWriter
 
 
 def resume_services(db, files_root, freeze, availability):
@@ -100,4 +104,5 @@ def resume_services(db, files_root, freeze, availability):
         RecordHumanReviewUseCase(intake, review_writes), AcceptResumeUseCase(intake, review_writes),
         ResumeExport(PostgresVersionReader(db), PostgresSettingsReader(db), ExportFormats(),
                      PostgresResumeExports(db, files_root)),
+        PostgresResumeWorkspaceReader(db), PostgresResumeWorkspaceWriter(db),
     )

@@ -5,8 +5,8 @@ hh не выдаёт API-токен для этого сценария — ав�
 браузера. Скрипт открывает НАСТОЯЩИЙ Chrome (headful, с постоянным профилем) на
 странице входа hh и ждёт, пока ты залогинишься РУКАМИ: телефон/email, капча, код —
 всё вводится в самом окне браузера. Как только в куках появляется `hhtoken`, весь
-сеанс (куки + localStorage) сохраняется в `HH_SESSION_FILE`, который потом читает
-живой клиент публикации `tools/publish/hh_client.py`.
+сеанс (куки + localStorage) сохраняется в `HH_SESSION_FILE` для локальной публикации
+и в каталоге секретов админки для сборщика вакансий.
 
 Почему вход РУЧНОЙ, а не автоматический. hh закрыт антифродом: если скрипт сам
 заполняет форму в headless-Chromium, hh распознаёт автоматизацию (`navigator.webdriver`,
@@ -21,10 +21,13 @@ CDP, встроенный Chromium, «мгновенный» ввод) и зав
 
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 import sys
 import tempfile
 import time
+from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -40,6 +43,7 @@ _ERROR_SHOT = os.path.join(ROOT, "secrets", "login_error.png")
 _STEALTH = "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
 # Ждём ручного входа: сколько секунд держать окно открытым в ожидании hhtoken.
 _LOGIN_TIMEOUT = int(os.environ.get("HH_LOGIN_TIMEOUT", "300"))
+_CAPTCHA_PATHS = {"/account/captcha", "/captcha"}
 # UA для отката на встроенный Chromium (когда настоящего Chrome в системе нет).
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -87,6 +91,43 @@ def _is_authed(context) -> bool:
     return has_token and role not in (None, "", "anonymous")
 
 
+def _admin_session_path():
+    mount = Path("/run/foundary-secrets")
+    configured = os.environ.get("ADMIN_HH_SESSION_PATH_IN_CONTAINER") or str(mount / "hh_session.json")
+    try:
+        relative = Path(configured).relative_to(mount)
+    except ValueError:
+        return None
+    if not relative.parts or ".." in relative.parts:
+        return None
+    directory = os.environ.get("ADMIN_RUNTIME_SECRETS_DIR") or "secrets/admin-runtime"
+    return Path(ROOT) / directory / relative
+
+
+def save_session(state, *, sync_admin=True):
+    paths = [Path(SESSION_FILE).absolute()]
+    admin_path = _admin_session_path() if sync_admin else None
+    if admin_path is not None and admin_path not in paths:
+        paths.append(admin_path)
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:
+            try:
+                json.dump(state, temporary, ensure_ascii=False)
+                temporary.close()
+                os.replace(temporary.name, path)
+            finally:
+                Path(temporary.name).unlink(missing_ok=True)
+
+
+def _check_existing_session(page):
+    page.goto("https://hh.ru/search/vacancy", wait_until="domcontentloaded")
+    if urlsplit(page.url).path.rstrip("/") in _CAPTCHA_PATHS:
+        print("hh.ru запросил проверку. Пройди её в открытом браузере.")
+        page.wait_for_url(lambda url: urlsplit(url).path.rstrip("/") not in _CAPTCHA_PATHS,
+                          timeout=_LOGIN_TIMEOUT * 1000)
+
+
 def main() -> int:
     os.makedirs(PROFILE_DIR, exist_ok=True)
     with sync_playwright() as p:
@@ -101,8 +142,8 @@ def main() -> int:
             print("=" * 60)
 
             if _is_authed(context):
-                print("✓ В профиле уже есть активная сессия соискателя hh — вход не требуется.")
-            else:
+                _check_existing_session(page)
+            if not _is_authed(context) or urlsplit(page.url).path.rstrip("/") == "/account/login":
                 page.goto("https://hh.ru/account/login", wait_until="domcontentloaded")
                 print(
                     f"\nЖду входа до {_LOGIN_TIMEOUT} c. Войди ДО КОНЦА (телефон/код) — "
@@ -111,21 +152,14 @@ def main() -> int:
                 )
                 _wait_for_login(context)
 
-            if not _is_authed(context):
+            authenticated = _is_authed(context)
+            if not authenticated:
                 print("⚠️  Вход соискателя не завершён (hhrole=anonymous). Сессию всё равно "
                       "сохраняю, но живая публикация с ней не сработает — перезапусти вход.")
             else:
                 print("✓ Авторизация соискателя успешна (hhrole=applicant)")
 
-            directory = os.path.dirname(os.path.abspath(SESSION_FILE))
-            os.makedirs(directory, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as temporary:
-                try:
-                    context.storage_state(path=temporary.name)
-                    os.replace(temporary.name, SESSION_FILE)
-                finally:
-                    if os.path.exists(temporary.name):
-                        os.unlink(temporary.name)
+            save_session(context.storage_state(), sync_admin=authenticated)
             print(f"\n✓ Сессия сохранена: {SESSION_FILE}")
             return 0
         except Exception as e:  # noqa: BLE001

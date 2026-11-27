@@ -17,8 +17,14 @@ PARSE_INSTRUCTIONS = (
     "(массив объектов с полями id, type, values). Связи внутри values задавай массивами локальных id. "
     "Для каждого указанного значения, кроме связей, верни точные цитаты из текста в sources "
     "(массив объектов с полями entity_id, field, quote). Для списка допустимо несколько цитат. "
-    "Копируй формулировки из текста. Для чисел и дат сохраняй исходный смысл и тип поля. "
+    "Копируй формулировки из текста. Для многострочного значения можно цитировать соседние абзацы отдельными записями. "
+    "Для чисел и дат сохраняй исходный смысл и тип поля. "
     "Questions — массив коротких вопросов оператору на русском языке."
+)
+MARKDOWN_PARSE_INSTRUCTIONS = (
+    " Исходник содержит Markdown. Копируй для quote короткий непрерывный фрагмент, подтверждающий именно это поле. "
+    "Сохраняй в цитате обратную косую черту перед экранированной пунктуацией, например position\\:. "
+    "В values указывай читаемое значение без служебного экранирования Markdown."
 )
 REPARSE_INSTRUCTIONS = (
     " В source_document.review замечания к предыдущему разбору. Проверь спорные поля по исходному тексту. "
@@ -91,6 +97,8 @@ class ParseResumeUseCase:
                                                                provenance["target"])
         document = {"text": extraction["text"]}
         instructions = PARSE_INSTRUCTIONS
+        if provenance.get("file_format") == "md":
+            instructions += MARKDOWN_PARSE_INSTRUCTIONS
         if value.review_draft_id:
             draft = self.drafts.draft(value.review_draft_id)
             if (str(draft["source_artifact_id"]) != value.source_id

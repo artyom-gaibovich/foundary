@@ -26,11 +26,15 @@ type Acceptance = {
   status: 'pending' | 'retrying' | 'failed' | 'delivered';
   error_message?: string; version_id: string | null; available_at: string;
 };
+type ResumeImport = {
+  source_artifact_id: string | null; draft_id: string | null; version_id: string | null; structural_status: string | null;
+};
 type Operation = Summary & {
   snapshot_id: string; model: string | null; source_version_id: string | null;
   design_session_id: string | null;
   stages: Stage[]; attempts: Attempt[]; transitions: Transition[]; actions: Action[];
   decision_target: DecisionTarget | null; acceptance: Acceptance | null; actor: string;
+  resume_import?: ResumeImport | null;
 };
 type State<T> = { url: string; loading: boolean; value?: T; error?: string };
 type ActionForm = { action: Action; reason: string; decisionId: string; target: DecisionTarget | null };
@@ -47,6 +51,7 @@ const statusTones: Partial<Record<string, 'success' | 'error' | 'info' | 'warnin
 };
 const types: Record<string, string> = {
   adaptation: 'Адаптация резюме', resume_parse: 'Разбор резюме', resume_proposal: 'Черновик резюме',
+  resume_import_parse: 'Разбор исходного резюме', resume_import_review: 'Входная проверка резюме',
   reviewed_resume_adaptation: 'Адаптация резюме',
   profession_proposal: 'Подготовка направления', profession_design: 'Интервью направления', semantic_review: 'Смысловая проверка',
   cover_letter: 'Сопроводительное письмо', rejection_analysis: 'Анализ отказа',
@@ -163,12 +168,25 @@ function AcceptanceStatus({ value }: { value: Acceptance }) {
   </div>;
 }
 
+function ResumeImportStatus({ value }: { value: ResumeImport }) {
+  if (value.version_id) return <p><a href={`/?version=${value.version_id}`}>Открыть принятую версию</a></p>;
+  if (value.draft_id) return <div className="operation-delivery" role="status">
+    <strong>{value.structural_status === 'fail' ? 'Черновик требует исправлений' : 'Черновик сохранён'}</strong>
+    <p>Исходная версия появится в списке резюме после входной проверки и принятия в черновике.</p>
+    <a href={`/?draft=${value.draft_id}&view=review`}>Открыть черновик и проверку</a>
+  </div>;
+  return value.source_artifact_id ? <p><a href={`/?source=${value.source_artifact_id}`}>Открыть исходный файл</a></p> : null;
+}
+
 function OperationDetails({ operation, refresh, stale }: { operation: Operation; refresh: () => void; stale: boolean }) {
   const [form, setForm] = useState<ActionForm>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const activeStage = operation.stages.find(stage => !['succeeded', 'cancelled'].includes(stage.status));
   const adaptation = operation.operation_type === 'reviewed_resume_adaptation';
+  const importAction = operation.operation_type === 'resume_import_parse' ? 'Завершить разбор'
+    : operation.operation_type === 'resume_import_review' ? 'Завершить проверку' : actionNames.accept;
+  const actionLabel = (action: Action) => action === 'accept' ? importAction : actionNames[action];
   const actions = actionsOrdered.filter(action => operation.actions.includes(action) &&
     (!(operation.design_session_id || adaptation) || action !== 'accept' && action !== 'approve'));
 
@@ -210,6 +228,7 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
       </dl>
     </header>
     {operation.acceptance && <AcceptanceStatus value={operation.acceptance} />}
+    {operation.resume_import && <ResumeImportStatus value={operation.resume_import} />}
     {operation.status === 'cancel_requested' && <p className="notice" role="status">Ответ уже не будет принят. Ожидаем подтверждения остановки или истечения аренды.</p>}
     {operation.status === 'waiting_decision' && activeStage?.result &&
       <SavedData title="Посмотреть результат перед решением" value={activeStage.result} />}
@@ -225,10 +244,10 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
           }
           setError('');
           setForm({ action, reason: '', decisionId: crypto.randomUUID(), target: operation.decision_target });
-        }}>{actionNames[action]}</ActionButton>)}
+        }}>{actionLabel(action)}</ActionButton>)}
     </div>}
     {form && <form id="operation-action" className="operation-form" onSubmit={submit}>
-      <FormField id="operation-reason" label={`Причина действия «${actionNames[form.action]}»`}
+      <FormField id="operation-reason" label={`Причина действия «${actionLabel(form.action)}»`}
         required fullWidth multiline minRows={3} value={form.reason}
         slotProps={{ htmlInput: { maxLength: 2000 } }} onChange={event => setForm({ ...form, reason: event.target.value })} />
       {!operation.actions.includes(form.action) && <p role="status">Состояние изменилось. Действие больше недоступно.</p>}
@@ -236,7 +255,7 @@ function OperationDetails({ operation, refresh, stale }: { operation: Operation;
       <div className="operation-actions">
         <ActionButton type="submit" variant="contained" color={form.action === 'cancel' ? 'error' : 'primary'}
           disabled={submitting || stale || !operation.actions.includes(form.action) || !form.reason.trim()}>
-          {submitting ? 'Сохраняем…' : actionNames[form.action]}
+          {submitting ? 'Сохраняем…' : actionLabel(form.action)}
         </ActionButton>
         <ActionButton type="button" disabled={submitting} onClick={() => setForm(undefined)}>Закрыть форму</ActionButton>
       </div>

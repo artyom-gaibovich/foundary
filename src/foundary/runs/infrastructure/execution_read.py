@@ -37,9 +37,20 @@ class PostgresOperationReader:
                        snapshot.body#>>'{executor,model}' AS model,
                        CASE WHEN snapshot.managed_executor THEN snapshot.body#>'{executor}' END AS executor,
                        snapshot.body#>>'{source_document,version_id}' AS source_version_id,
-                       design.session_id AS design_session_id
+                       design.session_id AS design_session_id,
+                       CASE WHEN imported.operation_id IS NOT NULL THEN jsonb_build_object(
+                           'source_artifact_id',imported.source_artifact_id,
+                           'draft_id',coalesce(imported.draft_id,parsed.draft_id),
+                           'version_id',accepted.version_id,
+                           'structural_status',structure_report.body->>'status'
+                       ) END AS resume_import
                 FROM run_operations o JOIN run_snapshots snapshot USING (snapshot_id)
                 LEFT JOIN profession_design_messages design ON design.operation_id=o.operation_id
+                LEFT JOIN resume_import_operations imported ON imported.operation_id=o.operation_id
+                LEFT JOIN resume_review_drafts parsed ON parsed.parse_operation_id=o.operation_id
+                LEFT JOIN accepted_resume_inputs accepted ON accepted.draft_id=coalesce(imported.draft_id,parsed.draft_id)
+                LEFT JOIN resume_input_reports structure_report
+                    ON structure_report.draft_id=coalesce(imported.draft_id,parsed.draft_id) AND structure_report.method='deterministic'
                 WHERE o.operation_id=%s
                 """, (operation_id,)).fetchone()
             if op is None:

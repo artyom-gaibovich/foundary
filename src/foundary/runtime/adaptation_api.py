@@ -1,16 +1,17 @@
 """HTTP-контракт управляемой адаптации резюме."""
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from foundary.common import canonical, view_json
-from foundary.resumes.application.adaptation import PrepareAdaptationPlan
+from foundary.common import ApplicationError, canonical, view_json
+from foundary.resumes.application.adaptation import PrepareAdaptationPlan, with_job_titles
 from foundary.resumes.application.adaptation_inputs import AdaptationSelection
 from foundary.resumes.application.adaptation_refinement import RefineInput, RegenerateInput
+from foundary.resumes.domain.adaptation_plan import OPERATION_KIND
 from foundary.runs.application.execution import ReadOperationsInput
 
 
@@ -69,6 +70,12 @@ class RefineBody(RegenerateBody):
     value: str | list[str] | None = None
 
 
+class JobTitlesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    expected_revision: int = Field(ge=1)
+    titles: dict[UUID, Annotated[str, Field(min_length=1, max_length=200)]] = Field(max_length=50)
+
+
 def adaptation_routes(services):
     router = APIRouter(prefix="/api/adaptations")
 
@@ -82,6 +89,21 @@ def adaptation_routes(services):
     @router.post("/plans", status_code=201)
     def prepare(body: AdaptationBody):
         return read_operation(services.prepare_adaptation_plan.execute(body.command()))
+
+    @router.post("/{operation_id}/job-titles", status_code=201)
+    def job_titles(operation_id: UUID, body: JobTitlesBody):
+        operation = read_operation(str(operation_id))
+        if (operation["operation_type"] != OPERATION_KIND or "approve" not in operation["actions"]
+                or operation["revision"] != body.expected_revision):
+            raise ApplicationError("REVISION_CONFLICT", "Откройте план, который ожидает подтверждения.", 409)
+        base = services.adaptation_results.base(str(operation_id), body.expected_revision)
+        plan = base["plan"]
+        if plan["mode"] != "point" or plan["policy"] != "overreach" or plan.get("refinement"):
+            raise ApplicationError("ADAPTATION_TITLE_POLICY", "Выберите Overreach для адаптации под одну вакансию.")
+        selection = AdaptationSelection(**base["snapshot"]["adaptation"]["selection"])
+        selection = with_job_titles(selection, {str(identity): title for identity, title in body.titles.items()})
+        command = PrepareAdaptationPlan(selection, "Уточнение формулировок должностей в режиме Overreach")
+        return read_operation(services.prepare_adaptation_plan.execute(command))
 
     @router.get("/{operation_id}/review")
     def review(operation_id: UUID):
