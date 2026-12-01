@@ -12,3 +12,6 @@ frontend/node_modules/
 frontend/dist/
 *.egg-info/
 .pytest_cache/
+.DS_Store
+/build/
+/out/resumes/

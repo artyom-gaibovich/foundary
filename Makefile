@@ -1,23 +1,21 @@
 .PHONY: help init init-host init-env init-dirs init-gitignore init-ssh-key init-ssh-config \
-	openspec-init db-up db-apply db-down db-reset db-psql backend-venv review resume-parse resume-md \
+	openspec-init db-up db-schema db-apply db-down db-reset db-psql backend-venv review resume-parse resume-md \
 	adapt-plan adapt-plan-point adapt-save adapt-diff reject-analysis cover-letter hh-publish hh-login \
 	rules-show vacancy-fetch
 
-# Инфраструктура данных проекта описана в docker-compose.yaml (он подключает файл
-# окружения агента через include). Все цели БД ходят через него явным -f, чтобы не
-# зависеть от того, какой compose-файл выберет docker по умолчанию.
+# Сервисы Foundary описаны в docker-compose.yaml.
 COMPOSE_DB = docker compose -f docker-compose.yaml
 
 .DEFAULT_GOAL := help
 
-# Список целей собирается из комментариев вида '## описание' в самом Makefile:
-# описание живёт рядом с целью, поэтомуновая цель попадает в вывод без правки в двух местах.
+# Список целей собирается из комментариев вида '## описание' в Makefile.
 help: ## Список команд с описаниями
-	@printf 'Команды окружения SDD Developer Kit:\n\n'
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
-		| sed 's/:.*## /|/' \
-		| awk -F'|' '{printf "  make %-16s %s\n", $$1, $$2}'
-	@printf '\nПорядок установки и переменные окружения — в README.md проекта kit'"'"'а.\n'
+	@printf 'Команды Foundary\n\n'
+	@awk '/^[a-zA-Z_-]+:.*## / { \
+		target = $$0; sub(/:.*/, "", target); sub(/^.*## /, ""); \
+		printf "  make %-16s %s\n", target, $$0 \
+	}' $(MAKEFILE_LIST)
+	@printf '\nПорядок запуска и настройки описан в README.md.\n'
 
 # Значение переменной из .env: файл заполняется пользователем и на момент первого
 # запуска init может быть неполным, поэтому пустое значение заменяется умолчанием
@@ -41,7 +39,7 @@ ssh_vars = ssh_key="$(call env_value,SSH_KEY)"; ssh_key="$${ssh_key:-.ssh/id_ed2
 init: ## Полная подготовка проекта: хостовая часть и инструменты SDD
 	@$(MAKE) --no-print-directory init-host
 	@$(MAKE) --no-print-directory openspec-init
-	@echo "Готово. Дальше: заполнить .env (GIT_HOST, CLAUDE_PROFILE) и создать каталог профиля в .claude-accounts/"
+	@echo "Готово. Порядок запуска Foundary описан в README.md."
 
 # Хостовая часть подготовки — всё, что делается до контейнера: файл секретов, каталоги ключей
 # и профилей, записи в .gitignore, SSH-ключ проекта и конфигурация SSH для git-хоста. Шаги
@@ -128,30 +126,20 @@ init-ssh-config: ## Создать конфигурацию SSH для git-хо�
 		echo "  создан $$ssh_config: хост $$git_host, ключ $$container_ssh/$$(basename "$$ssh_key")"; \
 	fi
 
-# Инициализация OpenSpec в проекте. Skills, команды агента и каталог openspec/ создаёт сама
-# утилита из образа, а не поставка kit'а: иначе они остаются от той версии, что лежала
-# в архиве, и расходятся с OPENSPEC_VERSION образа. Язык артефактов задаётся ключом --language,
-# поэтому openspec/config.yaml тоже не входит в поставку.
-#
-# Цель вызывается из init и остаётся отдельной: после смены версии OpenSpec в образе
-# инструменты обновляются повторным вызовом, без прохода по хостовой части подготовки.
-openspec-init: ## Развернуть инструменты SDD: openspec init в контейнере агента
-	@if [ ! -f .env ]; then \
-		echo "Ошибка: нет файла .env — сначала выполните make init" >&2; \
+openspec-init: ## Настроить OpenSpec для Claude Code и Codex локально
+	@if ! command -v openspec >/dev/null 2>&1; then \
+		echo "Установите OpenSpec CLI на хосте." >&2; \
 		exit 1; \
 	fi
-	@profile="$${CLAUDE_PROFILE:-$(call env_value,CLAUDE_PROFILE)}"; \
-	profile="$${profile:-__no_profile__}"; \
-	accounts="$${CLAUDE_ACCOUNTS_DIR:-$(call env_value,CLAUDE_ACCOUNTS_DIR)}"; \
-	accounts="$${accounts:-.claude-accounts}"; \
-	mkdir -p "$$accounts/$$profile"
-	docker compose --profile claude run --rm -T claude \
-		openspec init --tools claude --language ru
+	openspec init --tools claude,codex --language ru
 
 # Поднять ClickHouse в фоне. Том состояния наполняет сервис инициализации (db-apply),
 # а не эта цель: здесь только запускается сама СУБД.
 db-up: ## Поднять ClickHouse (foundary-clickhouse)
 	$(COMPOSE_DB) up -d foundary-clickhouse
+
+db-schema: ## Применить схему ClickHouse без загрузки исторических данных
+	$(COMPOSE_DB) run --rm foundary-clickhouse-init --schema-only
 
 # Накатить DDL-миграции и загрузить перенесённые данные через одноразовый init-сервис.
 # Идемпотентно: CREATE ... IF NOT EXISTS, данные грузятся TRUNCATE + INSERT.

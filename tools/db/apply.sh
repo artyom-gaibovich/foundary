@@ -1,5 +1,5 @@
 #!/bin/sh
-# Наполнение состояния ClickHouse: накат DDL-миграций и загрузка перенесённых данных.
+# Наполнение состояния ClickHouse: применение схемы и, при необходимости, загрузка данных.
 # Запускается одноразовым сервисом foundary-clickhouse-init (DOCK-014) после готовности
 # foundary-clickhouse. Идемпотентно: DDL — CREATE IF NOT EXISTS, данные — TRUNCATE + INSERT.
 set -eu
@@ -11,6 +11,10 @@ for f in $(ls /migrations/sql/*.sql | sort); do
     echo "  apply: $f"
     $CH --multiquery < "$f"
 done
+
+if [ "${1:-}" = "--schema-only" ]; then
+    exit 0
+fi
 
 # Загрузка TSV: TRUNCATE целевой таблицы, затем вставка в порядке колонок определения.
 load_tsv() {
