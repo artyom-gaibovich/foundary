@@ -1,4 +1,4 @@
-import { createTheme } from '@mui/material/styles';
+import { alpha, createTheme } from '@mui/material/styles';
 
 export const styleNonce = document.querySelector<HTMLMetaElement>('meta[name="foundary-style-nonce"]')?.nonce || undefined;
 
@@ -24,6 +24,41 @@ export const adminTheme = createTheme({
       styleOverrides: {
         root: { minHeight: 44 },
         notchedOutline: { borderColor: '#526078' },
+      },
+    },
+    MuiSelect: {
+      styleOverrides: {
+        select: { minWidth: 0 },
+        icon: ({ theme }) => ({ color: theme.palette.text.secondary }),
+      },
+    },
+    MuiMenu: {
+      styleOverrides: {
+        paper: ({ theme }) => ({
+          maxWidth: 'min(38rem, calc(100vw - 32px))',
+          backgroundImage: 'none',
+          border: `1px solid ${theme.palette.divider}`,
+        }),
+        list: { padding: 4 },
+      },
+    },
+    MuiMenuItem: {
+      styleOverrides: {
+        root: ({ theme }) => ({
+          minHeight: 40,
+          padding: '8px 12px',
+          borderRadius: 4,
+          fontSize: '0.9375rem',
+          whiteSpace: 'normal',
+          overflowWrap: 'anywhere',
+          display: 'block',
+          '&.Mui-selected': { color: theme.palette.primary.main, fontWeight: 600 },
+          '&.Mui-focusVisible': {
+            backgroundColor: alpha(theme.palette.primary.main, 0.16),
+            outline: `1px solid ${theme.palette.primary.main}`,
+            outlineOffset: -1,
+          },
+        }),
       },
     },
   },

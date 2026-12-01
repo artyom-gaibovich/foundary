@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from threading import Event, Thread
 from time import sleep
 from psycopg import OperationalError
 from foundary.common import ApplicationError, canonical, new_id
@@ -30,11 +31,14 @@ def parser():
 
 
 def run_provider_worker(db, migrations):
-    from foundary.runtime.bootstrap import build_provider_worker
+    from foundary.runtime.bootstrap import build_manual_extraction_worker, build_provider_worker
 
     configure_runtime_logging("worker")
     db.ready(migrations)
     worker = build_provider_worker(db, f"provider-{new_id()}")
+    done = Event()
+    extraction = build_manual_extraction_worker(db)
+    Thread(target=poll_manual_extractions, args=(extraction, done), name="vacancy-extraction", daemon=True).start()
     try:
         while True:
             try:
@@ -45,6 +49,22 @@ def run_provider_worker(db, migrations):
             sleep(POLL)
     except KeyboardInterrupt:
         return 0
+    finally:
+        done.set()
+
+
+def poll_manual_extractions(worker, done):
+    while not done.is_set():
+        try:
+            if worker.run_one():
+                continue
+        except ApplicationError as error:
+            if error.code != "STORAGE_NOT_ACTIVATED":
+                write_event("operation.maintenance.failed", level="ERROR", outcome="failed", error_code=error.code)
+        except Exception:
+            write_event("operation.maintenance.failed", level="ERROR", outcome="failed",
+                        error_code="VACANCY_EXTRACTION_WORKER_FAILED")
+        done.wait(POLL)
 
 
 def run_collection_worker(db, migrations):

@@ -10,6 +10,7 @@ from time import monotonic, sleep
 from urllib.parse import urlencode, urlsplit
 
 from foundary.common import ApplicationError, canonical
+from foundary.demand.domain.workspace import vacancy_record
 from foundary.demand.infrastructure.hh import DescriptionText
 from foundary.runtime_logging import provider_call
 
@@ -97,9 +98,10 @@ class HhCollectionSource:
         self.session_file = Path(session_file).expanduser() if session_file else None
 
     @contextmanager
-    def session(self):
+    def session(self, *, preview=False):
         with ExitStack() as resources:
-            yield HhCollectionSession(lambda: resources.enter_context(self._open_page()))
+            yield HhCollectionSession(lambda: resources.enter_context(self._open_page()),
+                                      preview=preview)
 
     @contextmanager
     def _open_page(self):
@@ -126,9 +128,32 @@ class HhCollectionSource:
             yield page
 
 
+class HhSignedInVacancyReader:
+    def __init__(self, source):
+        self.source = source
+
+    def resolve(self, vacancy_id, link):
+        try:
+            with self.source.session(preview=True) as session:
+                card = session.card(vacancy_id)
+        except ApplicationError as error:
+            reason = {
+                "HH_COLLECTION_FORBIDDEN": "hh.ru ограничил доступ к карточке в браузере соискателя.",
+            }.get(error.code, error.message)
+            raise ApplicationError("VACANCY_URL_UNAVAILABLE", f"{reason} Вставьте текст вакансии.") from error
+        if not card["description"]:
+            raise ApplicationError("VACANCY_URL_NO_DESCRIPTION",
+                                   "В карточке нет доступного описания. Вставьте текст вакансии.")
+        return vacancy_record(
+            "url", vacancy_id, vacancy_id, card["title"], card["employer"], link,
+            {"description": card["description"], "key_skills": card["key_skills"]}, experience=card["experience"],
+        )
+
+
 class HhCollectionSession:
-    def __init__(self, open_page):
+    def __init__(self, open_page, *, preview=False):
         self.open_page = open_page
+        self.preview = preview
         self.next_page_at = 0
 
     @cached_property
@@ -199,7 +224,8 @@ class HhCollectionSession:
         try:
             return self._read_page(path, projection, params)
         except ApplicationError as error:
-            if error.code != "HH_RESPONSE_INVALID":
+            preview_network_error = self.preview and error.code == "HH_COLLECTION_NETWORK"
+            if error.code != "HH_RESPONSE_INVALID" and not preview_network_error:
                 raise
         return self._read_page(path, projection, params)
 
@@ -243,8 +269,10 @@ class HhCollectionSession:
                 }}""")
             except Exception:
                 raise invalid_response() from None
-            if not result["signedIn"]:
+            has_data = isinstance(result["data"], dict)
+            public_card = self.preview and path.startswith("/vacancy/") and has_data
+            if not result["signedIn"] and not public_card:
                 raise login_required()
-            if not isinstance(result["data"], dict):
+            if not has_data:
                 raise invalid_response()
             return result["data"]

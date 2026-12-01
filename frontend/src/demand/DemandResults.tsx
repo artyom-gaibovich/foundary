@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Feedback } from '../ui/controls';
 import { fieldLabels, type Demand, type Field } from './model';
 import { VacancyTable } from './VacancyTable';
+import { ExtractionConfirmation, ExtractionHistory, type ExtractionWorkspace } from './ManualExtraction';
 
 function Expand({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -10,13 +11,16 @@ function Expand({ label, children }: { label: string; children: ReactNode }) {
   </details>;
 }
 
-export function DemandResults({ data, busy, disabled, changeParticipation, select, participationNotice }: {
+export function DemandResults({ data, busy, disabled, changeParticipation, select, participationNotice, extraction }: {
   data: Demand; busy: boolean; disabled: boolean; participationNotice: string;
   changeParticipation?: (keys: string[], included: boolean) => void;
   select?: (term: string, selected: boolean) => void;
+  extraction?: ExtractionWorkspace;
 }) {
   const [query, setQuery] = useState('');
   const [shown, setShown] = useState(40);
+  const [extractionKeys, setExtractionKeys] = useState<string[]>();
+  const [latestExtraction, setLatestExtraction] = useState<string>();
   const terms = data.terms.filter(item => item.term.includes(query.trim().toLowerCase()));
   const point = data.mode === 'point';
   const names = new Map(data.vacancies.map(vacancy => {
@@ -42,7 +46,14 @@ export function DemandResults({ data, busy, disabled, changeParticipation, selec
             : 'Записи отобраны по внутреннему идентификатору.'}</p>}
       </div>}
       {participationNotice && <Feedback>{participationNotice}</Feedback>}
-      <VacancyTable data={data} busy={busy} disabled={disabled} changeParticipation={changeParticipation} />
+      <VacancyTable data={data} busy={busy} disabled={disabled} changeParticipation={changeParticipation}
+        startExtraction={extraction ? setExtractionKeys : undefined} />
+      {extraction && <ExtractionHistory key={extraction.id} workspace={extraction} latest={latestExtraction} disabled={disabled} />}
+      {extraction && extractionKeys && <ExtractionConfirmation workspace={extraction} keys={extractionKeys}
+        onClose={() => setExtractionKeys(undefined)} onStarted={id => {
+          setExtractionKeys(undefined);
+          setLatestExtraction(id);
+        }} />}
     </section>
     {data.vacancies.length > 0 && <section aria-labelledby="demand-terms-title">
       <div className="demand-result-heading">

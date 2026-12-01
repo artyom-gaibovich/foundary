@@ -114,6 +114,22 @@ class PostgresResumeWorkspaceReader:
                 """).fetchall()
             return page
 
+    def version_options(self):
+        with self.db.connection() as conn:
+            return conn.execute("""
+                WITH identities AS (
+                    SELECT DISTINCT ON (root_id) root_id, title
+                    FROM resume_workspace_documents
+                    ORDER BY root_id, (kind='source') DESC, archived, accepted_at DESC, version_id DESC
+                )
+                SELECT v.version_id, v.accepted_at, i.title, d.direction, d.kind,
+                       d.target_label, d.archived, d.missing_links
+                FROM resume_versions v
+                LEFT JOIN resume_workspace_documents d USING (version_id)
+                LEFT JOIN identities i ON i.root_id=d.root_id
+                ORDER BY v.accepted_at DESC, v.version_id
+                """).fetchall()
+
     def groups(self, resume_id, archived, page):
         with self.db.connection() as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

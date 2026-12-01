@@ -40,6 +40,7 @@ class VacancyCollectionWorker:
                     phase = "extraction"
                 if run["settings"]["selection_ids"]:
                     self.store.phase(run_id, phase, "running")
+                    catalog.prepare_extractions()
                     self.extraction.run(run, catalog)
                     self.store.phase(run_id, phase, "succeeded")
                 else:

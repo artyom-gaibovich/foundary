@@ -269,7 +269,7 @@ class PostgresCollectionStore:
     def pending_extractions(self, run_id):
         with self._connection() as conn:
             return conn.execute("""
-                SELECT hh_id, selection_id, digest FROM vacancy_collection_extractions
+                SELECT hh_id, selection_id, digest, publication_order FROM vacancy_collection_extractions
                 WHERE run_id = %s AND state = 'queued' ORDER BY hh_id, selection_id
                 """, (run_id,)).fetchall()
 
@@ -282,6 +282,14 @@ class PostgresCollectionStore:
         with self._connection(write=True) as conn:
             conn.execute("INSERT INTO vacancy_extraction_cache VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (digest, Jsonb(result)))
+            return conn.execute("SELECT result FROM vacancy_extraction_cache WHERE digest = %s",
+                                (digest,)).fetchone()["result"]
+
+    def publish_extraction(self, catalog, card_id, prompt_id, result, version, digest, publication_order):
+        with self._connection(write=True) as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                         (f"vacancy-extraction:{card_id}:{prompt_id}",))
+            return catalog.save_extraction(card_id, prompt_id, result, version, digest, publication_order)
 
     def extraction_finished(self, run_id, task, error=None):
         with self._connection(write=True) as conn:

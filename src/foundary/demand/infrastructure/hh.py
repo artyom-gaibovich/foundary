@@ -1,4 +1,4 @@
-"""Загрузка одной вакансии через публичный HTTP-интерфейс hh."""
+"""Загрузка вакансии через публичный API hh с резервным чтением для письма."""
 
 import http.client
 from html.parser import HTMLParser
@@ -33,13 +33,25 @@ class DescriptionText(HTMLParser):
         return "\n".join(line.strip() for line in "".join(self.parts).splitlines() if line.strip())
 
 
+class HhVacancyApiFailure(ApplicationError):
+    pass
+
+
 class HhVacancyReader:
+    def __init__(self, signed_in=None):
+        self.signed_in = signed_in
+
     def resolve(self, url):
         vacancy_id, link = vacancy_link(url)
         request = Request(f"https://api.hh.ru/vacancies/{vacancy_id}",
                           headers={"User-Agent": "foundary/0.1", "Accept": "application/json"})
-        with provider_call("hh") as exchange:
-            return self._read_vacancy(request, link, vacancy_id, exchange)
+        try:
+            with provider_call("hh") as exchange:
+                return self._read_vacancy(request, link, vacancy_id, exchange)
+        except HhVacancyApiFailure:
+            if self.signed_in is None:
+                raise
+        return self.signed_in.resolve(vacancy_id, link)
 
     def _read_vacancy(self, request, link, vacancy_id, exchange):
         limit = 1024 * 1024
@@ -57,8 +69,8 @@ class HhVacancyReader:
             description.close()
             description = description.text()
             if not description:
-                raise ApplicationError("VACANCY_URL_NO_DESCRIPTION",
-                                       "В карточке нет доступного описания. Вставьте текст вакансии.", 422)
+                raise HhVacancyApiFailure("VACANCY_URL_NO_DESCRIPTION",
+                                         "В карточке нет доступного описания. Вставьте текст вакансии.", 422)
             skills = ", ".join(item["name"] for item in data.get("key_skills") or [] if item.get("name"))
             return vacancy_record(
                 "url", vacancy_id, vacancy_id, data.get("name"), (data.get("employer") or {}).get("name"),
@@ -72,7 +84,9 @@ class HhVacancyReader:
                 404: "Вакансия удалена или недоступна.",
                 429: "hh ограничил число запросов.",
             }.get(error.code, "hh не вернул карточку вакансии.")
-            raise ApplicationError("VACANCY_URL_UNAVAILABLE", f"{reason} Вставьте текст вакансии.", 422) from error
+            recoverable = error.code in {401, 403} or 500 <= error.code < 600
+            failure = HhVacancyApiFailure if recoverable else ApplicationError
+            raise failure("VACANCY_URL_UNAVAILABLE", f"{reason} Вставьте текст вакансии.", 422) from error
         except (URLError, OSError, http.client.HTTPException, ValueError, TypeError, AttributeError) as error:
-            raise ApplicationError("VACANCY_URL_UNAVAILABLE",
-                                   "Не удалось прочитать карточку hh. Вставьте текст вакансии.", 422) from error
+            raise HhVacancyApiFailure("VACANCY_URL_UNAVAILABLE",
+                                     "Не удалось прочитать карточку hh. Вставьте текст вакансии.", 422) from error

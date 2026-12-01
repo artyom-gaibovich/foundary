@@ -1,14 +1,18 @@
 """Письмо и отказ через HTTP, очередь и историю принятой версии."""
 
 import json
+from contextlib import nullcontext
 from io import BytesIO
-from urllib.error import HTTPError
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 import pytest
 
 from foundary.common import ApplicationError, canonical, new_id
 from foundary.demand.infrastructure import hh
+from foundary.demand.infrastructure.collection_hh import HhCollectionSource
 from foundary.runs.infrastructure import execution_logging
 from foundary.runs.application.model_context import model_prompt
 from foundary.runs.domain.connection import CODEX
@@ -137,6 +141,54 @@ def test_quick_letter_freezes_preview_and_uses_shared_history(workflow, monkeypa
     assert saved["vacancy"]["url"] == preview["url"]
     assert applied(client.get(f"/api/employer/cover-letter/{operation}")) == saved
     assert queue.claim(WORKER, ("cover_letter",)) is None
+
+
+@pytest.mark.parametrize("api_status, signed_in, has_card, browser_timeout", [
+    (403, True, True, False), (403, False, True, False), (403, False, False, False),
+    (None, True, True, False), (503, True, True, False), (200, True, True, False),
+    (403, True, True, True),
+])
+def test_quick_letter_preview_uses_saved_session_when_api_fails(
+    workflow, monkeypatch, api_status, signed_in, has_card, browser_timeout,
+):
+    client, _, _, _ = workflow
+
+    class UnavailableVacancy:
+        def open(self, request, timeout):
+            if api_status is None:
+                raise URLError(TimeoutError())
+            if api_status == 200:
+                response = BytesIO(b"invalid response")
+                response.status = 200
+                return response
+            raise HTTPError(request.full_url, api_status, "Unavailable", {}, None)
+
+    page = Mock(url="https://hh.ru/vacancy/139972348")
+    page.goto.return_value = SimpleNamespace(status=200, ok=True)
+    if browser_timeout:
+        page.goto.side_effect = [TimeoutError(), page.goto.return_value]
+        monkeypatch.setattr("foundary.demand.infrastructure.collection_hh.sleep", lambda _: None)
+    page.evaluate.return_value = {"signedIn": signed_in, "data": {
+        "id": 139972348, "title": "ML Engineer", "description": "<p>Требуется Python.</p>",
+        "employer": "Компания", "key_skills": ["Python"], "experience": "between1And3",
+    } if has_card else None}
+    monkeypatch.setattr(hh, "build_opener", lambda *_: UnavailableVacancy())
+    monkeypatch.setattr(HhCollectionSource, "_open_page", lambda _: nullcontext(page))
+    response = client.post("/api/employer/cover-letter/preview", json={
+        "url": "https://spb.hh.ru/vacancy/139972348?query=ML+Engineer&hhtmFrom=vacancy_search_list",
+    })
+    if has_card:
+        assert applied(response)["vacancy"] == {
+            "source": "url", "url": "https://spb.hh.ru/vacancy/139972348", "title": "ML Engineer",
+            "description": "Требуется Python.", "employer": "Компания", "key_skills": "Python",
+            "experience": "between1And3",
+        }
+    else:
+        assert response.status_code == 422
+        assert "make hh-login" in response.json()["message"]
+        assert "Вставьте текст вакансии" in response.json()["message"]
+    assert page.goto.call_count == (2 if browser_timeout else 1)
+    assert page.goto.call_args.args == ("https://hh.ru/vacancy/139972348",)
 
 
 def test_quick_letter_fallback_and_rolled_back_launch(workflow, monkeypatch):

@@ -133,7 +133,7 @@ export function App() {
   const [revision, setRevision] = useState(0);
   const [menu, setMenu] = useState(false);
   const status = useData<Storage>('/api/storage', revision);
-  const needsVersions = route === 'design' || route === 'cover-letter' || route === 'matches';
+  const needsVersions = route === 'design';
   const resumes = useData<{ versions: Version[] }>(needsVersions ? '/api/versions' : undefined, revision);
   const versions = resumes.value?.versions ?? [];
   const retry = () => setRevision(value => value + 1);
@@ -155,7 +155,7 @@ export function App() {
       <ResumeWorkspace revision={revision} refresh={retry} activated={status.value?.backend === 'postgres'} guard={guard}
         renderVersion={version => <ResumeDocument key={version.version_id} version={version} />} />
       </> : route === 'adaptation' ? <AdaptationPage /> : route === 'cover-letter'
-        ? <CoverLetterPage versions={{ versions, loading: resumes.loading, error: resumes.error, refresh: retry }} />
-        : route === 'matches' ? <VacancyMatchesPage versions={versions} /> : route === 'collection' ? <CollectionPage /> : <DemandPage />}
+        ? <CoverLetterPage />
+        : route === 'matches' ? <VacancyMatchesPage /> : route === 'collection' ? <CollectionPage /> : <DemandPage />}
       </Suspense></main></div></div></>;
 }

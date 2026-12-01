@@ -111,8 +111,3 @@ export function fileContents(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
-
-export function versionName(version: Version): string {
-  const personal = version.body.entities.find(entity => entity.type === 'person' || entity.type === 'resume');
-  return String(personal?.values.full_name ?? personal?.values.name ?? 'Кандидат без имени');
-}

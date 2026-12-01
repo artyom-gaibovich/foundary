@@ -48,8 +48,54 @@
   gap: 0.5rem 0.875rem;
 }
 
-.cover-letter-page :is(button, .cover-letter-actions a, summary) {
+.cover-letter-page :is(button:not(.MuiIconButton-root), .cover-letter-actions a, summary) {
   min-height: 44px;
+}
+
+.cover-letter-version-menu.MuiPaper-root {
+  background-image: none;
+  border: 1px solid var(--line);
+}
+
+.cover-letter-version-menu .MuiAutocomplete-listbox {
+  max-height: min(20rem, 42vh);
+  padding: 4px;
+}
+
+.cover-letter-version-picker .MuiAutocomplete-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.cover-letter-version-menu .MuiAutocomplete-option {
+  border-radius: 4px;
+  padding: 10px 12px;
+}
+
+.cover-letter-version-menu .MuiAutocomplete-option.Mui-focusVisible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.cover-letter-version-menu .MuiAutocomplete-option[aria-selected="true"] strong {
+  color: var(--accent);
+}
+
+.cover-letter-version-option {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cover-letter-version-option strong {
+  font-weight: 600;
+}
+
+.cover-letter-version-option span {
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 
 .cover-letter-page :is(.cover-letter-actions a, summary) {

@@ -60,10 +60,12 @@ from foundary.runs.infrastructure.execution_read import PostgresOperationReader
 from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
 from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
 from foundary.demand.application.collection import VacancyCollectionWorker
-from foundary.demand.application.collection_extraction import DirectionExtraction
+from foundary.demand.application.collection_extraction import DirectionExtraction, VacancyExtraction
+from foundary.demand.application.manual_extraction import ManualExtraction, ManualExtractionWorker
 from foundary.demand.infrastructure.collection_catalog import ClickHouseCollectionCatalog
-from foundary.demand.infrastructure.collection_hh import HhCollectionSource
+from foundary.demand.infrastructure.collection_hh import HhCollectionSource, HhSignedInVacancyReader
 from foundary.demand.infrastructure.collection_store import PostgresCollectionStore
+from foundary.demand.infrastructure.manual_extraction import PostgresManualExtractionStore
 from foundary.demand.application.vacancies import ReadVacanciesUseCase
 from foundary.demand.application.workspaces import DemandWorkspaces
 from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
@@ -127,6 +129,7 @@ class Services:
     read_file: ReadFileUseCase
     read_vacancies: ReadVacanciesUseCase
     demand: DemandWorkspaces
+    manual_extraction: ManualExtraction
     vacancy_matches: MatchStore
     vacancy_push: WebPush
     collection: PostgresCollectionStore
@@ -177,6 +180,12 @@ def build_collection_worker(db):
     return VacancyCollectionWorker(store, source, ClickHouseCollectionCatalog(), extraction)
 
 
+def build_manual_extraction_worker(db):
+    _, _, provider = build_provider(db)
+    extraction = VacancyExtraction(PostgresCollectionStore(db), provider.generate)
+    return ManualExtractionWorker(PostgresManualExtractionStore(db), extraction, ClickHouseCollectionCatalog())
+
+
 def build_match_worker(db):
     connections, _, provider = build_provider(db)
     return MatchWorker(
@@ -203,23 +212,27 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
     version_writer = PostgresVersionWriter(db)
     collection = PostgresCollectionStore(db)
     vacancies = ClickHouseVacancyReader(collection.sample_card_ids)
-    hh_vacancies = HhVacancyReader()
-    demand = DemandWorkspaces(vacancies, hh_vacancies, PostgresDemandStore(db))
+    demand = DemandWorkspaces(vacancies, HhVacancyReader(), PostgresDemandStore(db))
     follow_up_reader = PostgresFollowUpReader(db)
+
+    def extraction_connection(connection_id):
+        connection = collection_connection(connections, connection_id)
+        provider.credential_for(connection)
+        return connection
 
     def employer_decision(conn, operation_id, decision):
         PostgresOperationCommands(Transaction(conn)).decide(operation_id, decision)
 
     follow_up_writer = PostgresFollowUpWriter(partial(execution_transaction, db), persist_operation, employer_decision)
-    browser = hh_browser if hh_browser is not None else HhBrowser(
-        os.environ.get("FOUNDARY_HH_SESSION_FILE", "secrets/admin-runtime/hh_session.json"),
-    )
+    session_file = os.environ.get("FOUNDARY_HH_SESSION_FILE", "secrets/admin-runtime/hh_session.json")
+    browser = hh_browser if hh_browser is not None else HhBrowser(session_file)
+    letter_vacancies = HhVacancyReader(HhSignedInVacancyReader(HhCollectionSource(session_file)))
     publication_reader = PostgresPublicationReader(db)
     publication_writer = PostgresPublicationWriter(db)
     return Services(
         follow_up_reader=follow_up_reader,
         start_follow_up=StartFollowUpUseCase(reader, settings, demand, ConnectedStageExecutor(freeze, availability),
-                                            follow_up_reader, follow_up_writer, hh_vacancies),
+                                            follow_up_reader, follow_up_writer, letter_vacancies),
         save_letter=SaveLetterUseCase(follow_up_writer),
         hh_browser=browser,
         publication_reader=publication_reader,
@@ -256,6 +269,8 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
         read_file=ReadFileUseCase(LocalFileReader(db, files_root)),
         read_vacancies=ReadVacanciesUseCase(vacancies),
         demand=demand,
+        manual_extraction=ManualExtraction(demand, vacancies.extraction_cards, extraction_connection,
+                                           PostgresManualExtractionStore(db)),
         vacancy_matches=MatchStore(db),
         vacancy_push=WebPush.from_environment(),
         collection=collection,

@@ -94,12 +94,27 @@ def test_match_worker_feed_budget_and_letter(db, tmp_path, contracts, monkeypatc
     }))
     services.runner_writer.pulse(str(uuid4()), "ready", ("fixture",))
     subscriptions = {}
+    subscription_fields = ("version_id", "selection_id", "connection_id", "name", "goal",
+                           "required_terms", "enabled", "revision")
     for skill, version_id in versions.items():
         selection = read(client.post("/api/demand/selections", json={"name": skill, "search_query": skill}))
         subscriptions[skill] = read(client.post("/api/vacancy-match-subscriptions", json={
             "version_id": version_id, "selection_id": selection["selection_id"], "goal": skill,
             "name": skill, "connection_id": executor["connection_id"], "required_terms": [skill],
         }))
+    go = subscriptions["Go"]
+    go_path = "/api/vacancy-match-subscriptions/" + go["id"]
+    available = read(client.get("/api/vacancy-match-subscriptions", params={"selection_id": go["selection_id"]}))
+    assert available["subscriptions"] == [go] and "active_since" in go
+    body = {key: go[key] for key in subscription_fields}
+    paused = read(client.put(go_path, json={**body, "enabled": False}))
+    assert not paused["enabled"]
+    assert client.put(go_path, json=body).json()["code"] == "VACANCY_SUBSCRIPTION_CONFLICT"
+    resumed = read(client.put(go_path, json={**body, "revision": paused["revision"]}))
+    assert resumed["enabled"]
+    options = read(client.get("/api/resume-workspace/versions"))["items"]
+    assert {option["version_id"] for option in options} == set(versions.values())
+    assert all(option["title"] and option["direction"] and option["kind"] == "source" for option in options)
     device = read(client.post("/api/vacancy-push/devices", json={
         "endpoint": "https://fcm.googleapis.com/send/fixture", "keys": subscription_keys(),
     }))
@@ -142,11 +157,40 @@ def test_match_worker_feed_budget_and_letter(db, tmp_path, contracts, monkeypatc
     assert not worker.run_one()
     assert len(examined) == 13
     next_day = datetime.now(timezone.utc) + timedelta(days=1)
-    assert services.vacancy_matches.claim(next_day)["name"] == "Go"
+    in_flight = services.vacancy_matches.claim(next_day)
+    assert in_flight["name"] == "Go"
     operation = read(client.post("/api/versions/" + versions["Go"] + "/employer/cover-letter", json={
         "request_id": str(uuid4()), "connection_id": letter["connection_id"], "vacancy": match["card"],
     }))
     assert operation["operation_id"]
+
+    conflict = client.delete(go_path, params={"revision": paused["revision"]})
+    assert conflict.status_code == 409 and conflict.json()["code"] == "VACANCY_SUBSCRIPTION_CONFLICT"
+    assert read(client.delete(go_path, params={"revision": resumed["revision"]})) == {"deleted": True}
+    missing = client.delete(go_path, params={"revision": resumed["revision"]})
+    assert missing.status_code == 404 and missing.json()["code"] == "VACANCY_SUBSCRIPTION_NOT_FOUND"
+    assert client.put(go_path, json={**body, "revision": resumed["revision"] + 1}).status_code == 404
+    assert read(client.get("/api/vacancy-match-subscriptions", params={"selection_id": go["selection_id"]})) == {
+        "subscriptions": [],
+    }
+    pending_run = collect(db, services, [("901", "Go")])
+    services.vacancy_matches.plan(pending_run, [
+        (go["id"], resumed["revision"], "901", "removed-subscription", 1, None, {}),
+    ])
+    with db.connection() as conn:
+        assert not conn.execute("SELECT 1 FROM vacancy_match_jobs WHERE run_id=%s", (pending_run,)).fetchone()
+    services.vacancy_matches.finish(in_flight, {"score": 100})
+    assert not services.vacancy_matches.claim(next_day)
+    assert client.get("/api/vacancy-matches/" + in_flight["hh_id"]).status_code == 404
+
+    node = subscriptions["Node.js"]
+    node_path = "/api/vacancy-match-subscriptions/" + node["id"]
+    node_paused = read(client.put(node_path, json={**{key: node[key] for key in subscription_fields}, "enabled": False}))
+    assert read(client.delete(node_path, params={"revision": node_paused["revision"]})) == {"deleted": True}
+    assert not read(client.get("/api/vacancy-match-subscriptions"))["subscriptions"]
+    assert read(client.get("/api/vacancy-matches/101"))["versions"] == match["versions"]
+    with db.connection() as conn:
+        assert conn.execute("SELECT 1 FROM vacancy_push_deliveries WHERE hh_id='202' AND NOT done").fetchone()
 
 
 def test_invalid_evidence_and_push_transport(tmp_path, monkeypatch):

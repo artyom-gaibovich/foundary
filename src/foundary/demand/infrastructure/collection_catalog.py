@@ -1,7 +1,7 @@
 """Запись в существующий каталог ClickHouse с прежними аналитическими ключами."""
 
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from clickhouse_connect.driver.exceptions import ClickHouseError
 
@@ -36,9 +36,12 @@ class CollectionCatalogSession:
             ADD COLUMN IF NOT EXISTS archived Nullable(Bool),
             ADD COLUMN IF NOT EXISTS loaded_at Nullable(DateTime64(6, 'UTC'))
             """)
+    def prepare_extractions(self):
         self.client.command("""
             ALTER TABLE hh.vacancy_extractions
-            ADD COLUMN IF NOT EXISTS collection_digest Nullable(String)
+            ADD COLUMN IF NOT EXISTS collection_digest Nullable(String),
+            ADD COLUMN IF NOT EXISTS publication_order UInt64 DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS vacancy_updated_at Nullable(DateTime64(6, 'UTC'))
             """)
 
     def current(self, hh_id):
@@ -63,24 +66,41 @@ class CollectionCatalogSession:
             values[field] = datetime.fromisoformat(values[field]) if values[field] else None
         self.client.insert("hh.vacancies", [[values[name] for name in columns]], column_names=columns)
 
-    def save_extraction(self, card_id, prompt_id, result, version, digest):
+    def save_extraction(self, card_id, prompt_id, result, version, digest, publication_order):
         try:
-            self._save_extraction(card_id, prompt_id, result, version, digest)
+            return self._save_extraction(card_id, prompt_id, result, version, digest, publication_order)
         except (ClickHouseError, OSError):
             raise ApplicationError("COLLECTION_EXTRACTION_WRITE_FAILED", "Не удалось записать извлечение в ClickHouse.", 503) from None
 
-    def _save_extraction(self, card_id, prompt_id, result, version, digest):
-        # ReplacingMergeTree сохраняет последнее извлечение по паре «промпт, карточка».
+    def _save_extraction(self, card_id, prompt_id, result, version, digest, publication_order):
         previous = next(self.client.query("""
-            SELECT id, collection_digest, updated_at FROM hh.vacancy_extractions FINAL
+            SELECT id, publication_order, created_at, updated_at, vacancy_updated_at, collection_digest,
+                   human_verdict, human_note
+            FROM hh.vacancy_extractions FINAL
             WHERE vacancy_id = {card:UInt32} AND prompt_id = {prompt:UInt32}
             """, parameters={"card": card_id, "prompt": prompt_id}).named_results(), None)
-        if previous and (previous["collection_digest"] == digest
-                         or datetime.fromisoformat(utc_iso(previous["updated_at"])) >= version):
-            return
+        if previous:
+            previous_version = previous["vacancy_updated_at"]
+            if previous["publication_order"] == publication_order:
+                return True
+            if previous["publication_order"] > publication_order or (
+                previous_version and datetime.fromisoformat(utc_iso(previous_version)) > version
+            ):
+                return False
+        now = datetime.now(timezone.utc)
+        # ReplacingMergeTree выбирает запись по updated_at, даже если часы исполнителя отстают.
+        updated_at = now
+        if previous:
+            previous_time = datetime.fromisoformat(utc_iso(previous["updated_at"]))
+            updated_at = max(now, previous_time + timedelta(microseconds=1))
         columns = ("id", "vacancy_id", "prompt_id", "requirements", "responsibilities", "nice_to_have",
-                   "raw", "created_at", "updated_at", "collection_digest")
+                   "raw", "created_at", "updated_at", "collection_digest", "publication_order", "vacancy_updated_at",
+                   "human_verdict", "human_note")
         fields = [result[name] for name in ("requirements", "responsibilities", "nice_to_have")]
         extraction_id = previous["id"] if previous else card_id
-        row = [extraction_id, card_id, prompt_id, *fields, canonical(result), version, version, digest]
+        created_at = previous["created_at"] if previous else updated_at
+        verdict, note = (previous["human_verdict"], previous["human_note"]) if previous and previous["collection_digest"] == digest else (None, None)
+        row = [extraction_id, card_id, prompt_id, *fields, canonical(result), created_at, updated_at, digest,
+               publication_order, version, verdict, note]
         self.client.insert("hh.vacancy_extractions", [row], column_names=columns)
+        return True

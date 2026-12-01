@@ -1,7 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { post, useResource, versionName, type Connection, type Version } from '../resumes/model';
+import { post, useResource, type Connection } from '../resumes/model';
 import { ActionButton, Feedback, FormField, SelectField } from '../ui/controls';
 import { CoverLetterResult } from './CoverLetterResult';
+import { ResumeVersionPicker, type ResumeVersion } from './ResumeVersionPicker';
 import { originalVacancyLink, type VacancyCard } from './letter';
 import './cover-letter.css';
 
@@ -16,11 +17,9 @@ type LinkVacancy = {
 };
 type NotificationMatch = { id: string; versionId: string };
 type Match = { demandId: string; vacancyKey: string; versionId: string };
-type VersionState = { versions: Version[]; loading: boolean; error?: string; refresh: () => void };
 type Snapshot = { body: { vacancies: VacancyCard[] } };
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const acceptedDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 
 function readMatch(params: URLSearchParams): Match | null {
   const demandId = params.get('demand_id') ?? '';
@@ -30,7 +29,7 @@ function readMatch(params: URLSearchParams): Match | null {
     ? { demandId, vacancyKey, versionId } : null;
 }
 
-export function CoverLetterPage({ versions }: { versions: VersionState }) {
+export function CoverLetterPage() {
   const [params, setParams] = useState(() => new URLSearchParams(location.search));
   const operation = params.get('operation');
   const notificationId = params.get('match_id') ?? '';
@@ -52,13 +51,13 @@ export function CoverLetterPage({ versions }: { versions: VersionState }) {
     {operation && uuid.test(operation) ? <CoverLetterResult operationId={operation} onReset={() => open()} />
       : <>
         {(operation || hasMatch && !match && !notification) && <Feedback error>Ссылка на письмо или совпадение неполная. Можно начать по ссылке на вакансию.</Feedback>}
-        <CoverLetterForm key={params.toString()} match={match} notification={notification} versions={versions} onStarted={open} />
+        <CoverLetterForm key={params.toString()} match={match} notification={notification} onStarted={open} />
       </>}
   </div>;
 }
 
-function CoverLetterForm({ match, notification, versions, onStarted }: {
-  match: Match | null; notification?: NotificationMatch; versions: VersionState; onStarted: (id: string) => void;
+function CoverLetterForm({ match, notification, onStarted }: {
+  match: Match | null; notification?: NotificationMatch; onStarted: (id: string) => void;
 }) {
   const [source, setSource] = useState<'link' | 'text' | 'match' | 'notification'>(notification ? 'notification' : match ? 'match' : 'link');
   const [url, setUrl] = useState('');
@@ -71,14 +70,16 @@ function CoverLetterForm({ match, notification, versions, onStarted }: {
   const [error, setError] = useState('');
   const [revision, refresh] = useState(0);
   const request = useRef<{ key: string; id: string }>();
+  const versions = useResource<{ items: ResumeVersion[] }>('/api/resume-workspace/versions', revision);
   const connections = useResource<{ connections: Connection[] }>('/api/connections', revision);
   const snapshot = useResource<Snapshot>(source === 'match' && match
     ? `/api/demand/snapshots/${match.demandId}` : undefined, revision);
   const notified = useResource<{ card: LinkVacancy }>(source === 'notification' && notification
     ? '/api/vacancy-matches/' + notification.id : undefined, revision);
   const matched = snapshot.value?.body.vacancies.find(item => item.key === match?.vacancyKey);
-  const selectedVersion = versions.versions.find(item => item.version_id === versionId)
-    ?? (!versionId && versions.versions.length === 1 ? versions.versions[0] : undefined);
+  const versionItems = versions.value?.items ?? [];
+  const selectedVersion = versionItems.find(item => item.version_id === versionId)
+    ?? (!versionId && versionItems.length === 1 ? versionItems[0] : undefined);
   const options = connections.value?.connections ?? [];
   const selectedConnection = options.find(item => item.connection_id === connectionId)
     ?? (!connectionId && options.length === 1 ? options[0] : undefined);
@@ -179,19 +180,14 @@ function CoverLetterForm({ match, notification, versions, onStarted }: {
     </section>
     {source !== 'link' || vacancy ? <section className="cover-letter-section" aria-labelledby="letter-settings-heading">
       <h2 id="letter-settings-heading">Параметры письма</h2>
-      {versions.loading && !versions.versions.length && <p role="status">Загружаем принятые версии…</p>}
-      {versions.error && <Feedback error retry={versions.refresh}>{versions.error}</Feedback>}
-      {!versions.loading && !versions.error && !versions.versions.length
+      {versions.loading && !versionItems.length && <p role="status">Загружаем принятые версии…</p>}
+      {versions.error && <Feedback error retry={() => refresh(value => value + 1)}>{versions.error}</Feedback>}
+      {!versions.loading && !versions.error && !versionItems.length
         && <Feedback>Примите версию в разделе <a href="/">«Резюме»</a>, чтобы подготовить письмо.</Feedback>}
-      {match && versionId === match.versionId && !versions.loading && !versions.error
-        && !selectedVersion && versions.versions.length > 0 && <Feedback error>Предвыбранная версия недоступна. Выберите принятую версию.</Feedback>}
-      <SelectField fullWidth required label="Принятая версия резюме" value={selectedVersion?.version_id ?? ''}
-        disabled={!versions.versions.length || Boolean(pending)} onChange={event => setVersion(event.target.value)}>
-        <option value="">Выберите версию</option>
-        {versions.versions.map(item => <option key={item.version_id} value={item.version_id}>
-          {versionName(item)} · {acceptedDate.format(new Date(item.accepted_at.replace(' ', 'T')))}
-        </option>)}
-      </SelectField>
+      {versionId && versionId === (notification?.versionId ?? match?.versionId) && !versions.loading && !versions.error
+        && !selectedVersion && versionItems.length > 0 && <Feedback error>Предвыбранная версия недоступна. Выберите принятую версию.</Feedback>}
+      <ResumeVersionPicker versions={versionItems} value={selectedVersion?.version_id ?? ''}
+        disabled={Boolean(pending)} onChange={setVersion} />
       {connections.loading && !options.length && <p role="status">Загружаем подключения…</p>}
       {connections.error && <Feedback error retry={() => refresh(value => value + 1)}>{connections.error}</Feedback>}
       {connections.value && !options.length && <Feedback>Добавьте исполнителя в разделе <a href="/connections">«Подключения»</a>.</Feedback>}

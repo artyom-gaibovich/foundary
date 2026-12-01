@@ -7,9 +7,6 @@
 #
 # Обычный запуск не вызывает старую очистку ClickHouse. Перенос — отдельная команда.
 
-include:
-  - docker-compose.yml
-
 services:
   # Аналитическая СУБД: хранит домены hh, rules, resume в отдельных базах ClickHouse.
   foundary-clickhouse:

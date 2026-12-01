@@ -31,6 +31,10 @@ async function loadSelection(id: string, signal?: AbortSignal) {
   return { selection, workspace };
 }
 
+function hasConflict(error: unknown) {
+  return error instanceof DemandError && ['DEMAND_REVISION_CONFLICT', 'DEMAND_SELECTION_CONFLICT'].includes(error.code);
+}
+
 export function DemandPage() {
   const [link] = useState(() => new URLSearchParams(location.search));
   const workspaceId = link.get('workspace');
@@ -45,6 +49,7 @@ export function DemandPage() {
   const [reload, setReload] = useState(0);
   const [sampleVersion, setSampleVersion] = useState(0);
   const [participationNotice, setParticipationNotice] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
   const [selection, setSelection] = useState<Selection>();
   const [name, setName] = useState('');
   const [autoExtract, setAutoExtract] = useState(false);
@@ -55,10 +60,16 @@ export function DemandPage() {
     ? '/api/demand/catalog' : undefined, catalogRevision);
   const selectionList = useResource<{ selections: SelectionSummary[] }>(
     !snapshotId && form.source === 'niche' ? '/api/demand/selections' : undefined, listRevision);
+  const linked = useResource<{ subscriptions: { id: string; name: string; enabled: boolean }[] }>(
+    selection ? '/api/vacancy-match-subscriptions?selection_id=' + encodeURIComponent(selection.selection_id) : undefined,
+    listRevision);
   const snapshots = useResource<{ snapshots: SnapshotSummary[] }>(
     !snapshotId && workspace ? `/api/demand/workspaces/${workspace.workspace_id}/snapshots` : undefined, snapshotRevision);
   const unsavedSelection = Boolean(selection && (dirty || name.trim() !== selection.name || autoExtract !== Boolean(selection.body.auto_extract)));
   const outdatedCalculation = Boolean(selection && workspace && workspace.body.selection?.revision !== selection.revision);
+  const conflict = hasConflict(error);
+  const canSaveSettings = !busy && !conflict && Boolean(name.trim()) && (!autoExtract || form.prompt_id !== null)
+    && !(linked.loading && !linked.value);
 
   function showSelection(result: Awaited<ReturnType<typeof loadSelection>>) {
     setSelection(result.selection);
@@ -95,6 +106,7 @@ export function DemandPage() {
     setBusy(true);
     setError(undefined);
     setParticipationNotice('');
+    setActionNotice('');
     try {
       await action();
     } catch (next) {
@@ -114,39 +126,54 @@ export function DemandPage() {
     }
     setForm(current => ({ ...current, ...value }));
     setDirty(true);
-    setError(undefined);
+    setError(current => hasConflict(current) ? current : undefined);
+    setActionNotice('');
+  }
+
+  async function calculate(target = selection) {
+    const result = target
+      ? await demandRequest<Workspace>(`selections/${target.selection_id}/sample`, 'POST', {
+        selection_revision: target.revision, workspace_revision: workspace?.revision ?? 0,
+      })
+      : await demandRequest<Workspace>('workspaces/sample', 'POST', {
+        ...form, workspace_id: workspace?.workspace_id, revision: workspace?.revision ?? 0,
+      });
+    setWorkspace(result);
+    setSampleVersion(value => value + 1);
+    setDirty(false);
+    history.replaceState(null, '', target ? '?selection=' + target.selection_id : '?workspace=' + result.workspace_id);
+  }
+
+  async function saveSelection() {
+    const { source, value, collection_run_id, ...parameters } = form;
+    const result = selection
+      ? await demandRequest<Selection>(`selections/${selection.selection_id}`, 'PUT', {
+        ...parameters, name, auto_extract: autoExtract, revision: selection.revision,
+      })
+      : await demandRequest<Selection>('selections', 'POST', { ...parameters, name, auto_extract: autoExtract });
+    showSelection({ selection: result, workspace: selection ? workspace : undefined });
+    refreshList(current => current + 1);
+    history.replaceState(null, '', '?selection=' + result.selection_id);
+    return result;
   }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || unsavedSelection) return;
+    if (busy || conflict || (unsavedSelection && !canSaveSettings)) return;
     void perform(async () => {
-      const result = selection
-        ? await demandRequest<Workspace>(`selections/${selection.selection_id}/sample`, 'POST', {
-          selection_revision: selection.revision, workspace_revision: workspace?.revision ?? 0,
-        })
-        : await demandRequest<Workspace>('workspaces/sample', 'POST', {
-          ...form, workspace_id: workspace?.workspace_id, revision: workspace?.revision ?? 0,
-        });
-      setWorkspace(result);
-      setSampleVersion(value => value + 1);
-      setDirty(false);
-      history.replaceState(null, '', selection ? '?selection=' + selection.selection_id : '?workspace=' + result.workspace_id);
-    });
-  }
-
-  function saveSelection() {
-    const { source, value, collection_run_id, ...parameters } = form;
-    if (busy || source !== 'niche' || !name.trim()) return;
-    void perform(async () => {
-      const result = selection
-        ? await demandRequest<Selection>(`selections/${selection.selection_id}`, 'PUT', {
-          ...parameters, name, auto_extract: autoExtract, revision: selection.revision,
-        })
-        : await demandRequest<Selection>('selections', 'POST', { ...parameters, name, auto_extract: autoExtract });
-      showSelection({ selection: result, workspace: selection ? workspace : undefined });
-      refreshList(current => current + 1);
-      history.replaceState(null, '', '?selection=' + result.selection_id);
+      if (!unsavedSelection) {
+        await calculate();
+        return;
+      }
+      const saved = await saveSelection();
+      try {
+        await calculate(saved);
+      } catch (next) {
+        setActionNotice(hasConflict(next)
+          ? 'Настройки сохранены. Загрузите текущие данные перед повторным расчётом.'
+          : 'Настройки сохранены. Повторите расчёт кнопкой «Рассчитать выборку».');
+        throw next;
+      }
     });
   }
 
@@ -188,7 +215,22 @@ export function DemandPage() {
 
   function refresh() {
     if (selection) {
-      void perform(async () => showSelection(await loadSelection(selection.selection_id)));
+      void perform(async () => {
+        const current = await loadSelection(selection.selection_id);
+        showSelection(current);
+        refreshList(value => value + 1);
+        if (unsavedSelection) {
+          const previous = savedForm(selection.body);
+          const changes = (Object.keys(form) as (keyof Form)[]).filter(
+            key => JSON.stringify(form[key]) !== JSON.stringify(previous[key]),
+          );
+          setForm(base => ({ ...base, ...Object.fromEntries(changes.map(key => [key, form[key]])) }));
+          if (name.trim() !== selection.name) setName(name);
+          if (autoExtract !== Boolean(selection.body.auto_extract)) setAutoExtract(autoExtract);
+          setDirty(changes.length > 0);
+          setActionNotice('Загружена актуальная редакция. Ваши правки остались в форме. Проверьте их перед сохранением.');
+        }
+      });
     } else if (workspace && !workspaceId) {
       void perform(async () => {
         const result = await demandRequest<Workspace>('workspaces/' + workspace.workspace_id);
@@ -202,8 +244,15 @@ export function DemandPage() {
   }
 
   const data = snapshot?.body ?? workspace?.body;
-  const conflict = error instanceof DemandError
-    && ['DEMAND_REVISION_CONFLICT', 'DEMAND_SELECTION_CONFLICT'].includes(error.code);
+  const extraction = !snapshot && workspace?.body.mode === 'niche' ? {
+    id: workspace.workspace_id, revision: workspace.revision, promptId: workspace.body.input.filters.prompt_id,
+    recalculate: () => void perform(() => calculate()),
+    choosePrompt: (promptId: number) => {
+      update({ prompt_id: promptId });
+      document.querySelector('.demand-filters')?.scrollIntoView({ block: 'start' });
+    },
+    showConflict: setError,
+  } : undefined;
   const canFreeze = workspace && workspace.body.included_count > 0
     && Object.values(workspace.body.field_counts).some(field => field.filled);
   return <div className="demand-page">
@@ -217,10 +266,20 @@ export function DemandPage() {
     {form.source === 'niche' && form.collection_run_id && <p className="notice">Выборка по карточкам <a
       href={'/vacancy-collection?run=' + form.collection_run_id}>запуска сбора</a>.</p>}
     {!snapshotId && <DemandFilters form={form} update={update} loading={busy} submit={submit}
-      submitDisabled={unsavedSelection} catalog={catalog.value}
+      submitDisabled={conflict || (unsavedSelection && !canSaveSettings)} saveBeforeCalculation={unsavedSelection} catalog={catalog.value}
       catalogStatus={catalog.error && <Feedback error retry={() => refreshCatalog(current => current + 1)}>{catalog.error}</Feedback>}
       settings={<section className="demand-settings" aria-labelledby="demand-settings-heading">
         <h3 id="demand-settings-heading">Настройки отбора</h3>
+        {!!linked.value?.subscriptions.length && <div className="demand-subscription-note">
+          <p>Эту настройку используют подписки. Сохранённые критерии будут действовать при их следующих проверках.</p>
+          <ul>{linked.value.subscriptions.map(item => <li key={item.id}>
+            {item.name} · {item.enabled ? 'активна' : 'приостановлена'}
+          </li>)}</ul>
+        </div>}
+        {linked.loading && !linked.value && <p role="status" className="muted">Проверяем связанные подписки…</p>}
+        {linked.error && <Feedback error retry={() => refreshList(value => value + 1)}>
+          Не удалось загрузить связанные подписки.
+        </Feedback>}
         <div className="demand-settings-fields">
           <SelectField fullWidth label="Сохранённые настройки" value={selection?.selection_id ?? ''}
             onChange={event => {
@@ -235,17 +294,18 @@ export function DemandPage() {
           </SelectField>
           <FormField fullWidth label="Имя настройки" value={name} slotProps={{ htmlInput: { maxLength: 100 } }}
             placeholder="Например, Backend Go" onChange={event => setName(event.target.value)} />
-          <ActionButton disabled={busy || !name.trim() || (autoExtract && form.prompt_id === null)
-            || Boolean(selection && !unsavedSelection)}
-            onClick={event => { if (event.currentTarget.form?.reportValidity()) saveSelection(); }}>Сохранить настройки</ActionButton>
+          <ActionButton disabled={!canSaveSettings || Boolean(selection && !unsavedSelection)}
+            onClick={event => {
+              if (event.currentTarget.form?.reportValidity()) void perform(async () => { await saveSelection(); });
+            }}>Сохранить настройки</ActionButton>
         </div>
         <label className="checkbox"><input type="checkbox" checked={autoExtract}
           onChange={event => setAutoExtract(event.target.checked)} />Авторазбор при сборе вакансий</label>
         {autoExtract && form.prompt_id === null && <p className="muted">Выберите промпт для авторазбора.</p>}
         {selectionList.error && <Feedback error retry={() => refreshList(current => current + 1)}>{selectionList.error}</Feedback>}
-        {unsavedSelection && <p className="muted">Сохраните изменения перед пересчётом.</p>}
       </section>} />}
     {busy && <p className="notice" role="status">Загружаем данные…</p>}
+    {actionNotice && <Feedback>{actionNotice}</Feedback>}
     {error && <div className="notice error" role="alert"><p>{error.message}</p>
       {form.source === 'url' && !conflict && <button type="button" onClick={() => update({ source: 'text', value: '' })}>Вставить текст</button>}
       {(conflict || (!data && (workspaceId || snapshotId || selectionId))) && <button type="button" onClick={refresh}>Загрузить текущие данные</button>}
@@ -256,6 +316,7 @@ export function DemandPage() {
     {data && <DemandResults key={sampleVersion} data={data} busy={busy}
       disabled={busy || dirty || unsavedSelection || outdatedCalculation || conflict}
       participationNotice={participationNotice}
+      extraction={extraction}
       changeParticipation={snapshot ? undefined : changeParticipation}
       select={snapshot ? undefined : changeTerm} />}
     {workspace && <footer className="demand-actions">

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { Children, isValidElement, useEffect, useId, useRef, type ComponentProps, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import Button, { type ButtonProps } from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -7,6 +7,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Drawer from '@mui/material/Drawer';
+import MenuItem from '@mui/material/MenuItem';
 import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import useMediaQuery from '@mui/material/useMediaQuery';
 
@@ -21,8 +22,11 @@ export function FormField(props: TextFieldProps) {
 }
 
 export function SelectField({ children, ...props }: Omit<TextFieldProps, 'select' | 'slotProps'>) {
-  return <FormField {...props} select slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
-    {children}
+  return <FormField {...props} select slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+    {Children.map(children, child => {
+      if (!isValidElement<ComponentProps<'option'>>(child) || child.type !== 'option') return null;
+      return <MenuItem value={child.props.value} disabled={child.props.disabled}>{child.props.children}</MenuItem>;
+    })}
   </FormField>;
 }
 
@@ -78,9 +82,9 @@ export function FormDialog({ title, children, onClose }: {
   </Dialog>;
 }
 
-export function ConfirmAction({ title, children, onClose, onConfirm, label, danger = false, pending = false }: {
+export function ConfirmAction({ title, children, onClose, onConfirm, label, danger = false, pending = false, confirmDisabled = false }: {
   title: string; children: ReactNode; onClose: () => void; onConfirm: () => void; label: string;
-  danger?: boolean; pending?: boolean;
+  danger?: boolean; pending?: boolean; confirmDisabled?: boolean;
 }) {
   const titleId = useId();
   const descriptionId = useId();
@@ -89,7 +93,7 @@ export function ConfirmAction({ title, children, onClose, onConfirm, label, dang
     <DialogContent id={descriptionId}>{children}</DialogContent>
     <DialogActions>
       <ActionButton autoFocus disabled={pending} onClick={onClose}>Отмена</ActionButton>
-      <ActionButton variant="contained" disabled={pending} color={danger ? 'error' : 'primary'} onClick={onConfirm}>{label}</ActionButton>
+      <ActionButton variant="contained" disabled={pending || confirmDisabled} color={danger ? 'error' : 'primary'} onClick={onConfirm}>{label}</ActionButton>
     </DialogActions>
   </Dialog>;
 }

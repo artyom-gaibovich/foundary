@@ -21,8 +21,10 @@ from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader, c
 from foundary.demand.infrastructure.collection_catalog import ClickHouseCollectionCatalog, CollectionCatalogSession
 from foundary.demand.infrastructure.collection_hh import HhCollectionSession, HhCollectionSource
 from foundary.demand.infrastructure.collection_store import PostgresCollectionStore
+from foundary.runs.infrastructure.model_provider import OpenAIChatProvider
 from foundary.runtime.api import create_app
-from foundary.runtime.bootstrap import build_services
+from foundary.runtime.bootstrap import build_manual_extraction_worker, build_services
+from foundary.runtime_logging import LOGGER, provider_call
 
 UTC = timezone.utc
 ROOT = Path(__file__).resolve().parents[2]
@@ -172,15 +174,20 @@ def catalog(monkeypatch):
     monkeypatch.setenv("CLICKHOUSE_USER", "foundary")
     monkeypatch.setenv("CLICKHOUSE_PASSWORD", "collection-test")
     client = clickhouse_client(writable=True)
+    tables = ("vacancies", "vacancy_extractions", "prompts")
     try:
         script = (ROOT / "migrations/sql/Version20261003120001_create_database_hh.sql").read_text()
         sql = "\n".join(line for line in script.splitlines() if not line.startswith("--"))
         for command in sql.split(";\n"):
             if command.strip():
                 client.command(command.strip().removesuffix(";"))
-        for table in ("vacancies", "vacancy_extractions", "prompts"):
+        for table in tables:
             assert client.query(f"SELECT count() FROM hh.{table}").first_row[0] == 0, "Укажите пустой тестовый каталог."
-        yield client
+        try:
+            yield client
+        finally:
+            for table in tables:
+                client.command(f"TRUNCATE TABLE hh.{table}")
     finally:
         client.close()
 
@@ -308,3 +315,153 @@ def test_collection_api_catalog_and_direction_resume(db, catalog, tmp_path, monk
     info = api.get(prefix + "/runs/" + updated.json()["run_id"]).json()
     assert info["unavailable_ids"] == ["303"]
     assert info["state"] == "succeeded"
+
+
+def test_manual_extraction_workflow(db, catalog, tmp_path, monkeypatch, caplog):
+    def checked(response):
+        assert response.is_success, response.text
+        return response.json()
+
+    master = tmp_path / "master.key"
+    master.write_bytes(os.urandom(32))
+    master.chmod(0o600)
+    monkeypatch.setenv("FOUNDARY_MASTER_KEY_FILE", str(master))
+
+    def save_prompt(text):
+        catalog.insert("hh.prompts", [[21, "extract", "Backend", text]],
+                       column_names=["id", "type", "name", "prompt_text"])
+
+    save_prompt("Исходный промпт")
+    catalog.insert("hh.vacancies", [[i, str(i + 100), f"Вакансия {i}", f"Описание {i}", "Docker"] for i in range(1, 5)],
+                   column_names=["id", "vacancy_id", "title", "description", "key_skills"])
+    catalog.insert("hh.vacancy_extractions", [[1, 21, 1, "Прежний текст"]],
+                   column_names=["id", "prompt_id", "vacancy_id", "requirements"])
+
+    calls = []
+    bad = {("Исходный промпт", "Вакансия 2"), ("Отложенный промпт", "Вакансия 1")}
+
+    def generate(_provider, connection, _system, payload):
+        data = json.loads(payload)
+        key = (data["instruction"], data["vacancy"]["title"])
+        calls.append((*key, connection["model"]))
+        with provider_call("openai-compatible") as exchange:
+            exchange.status = 200
+            if key in bad:
+                return '{"invalid": true}'
+            return json.dumps({"requirements": "Kubernetes " + connection["model"] + " " + key[0],
+                               "responsibilities": "Поддержка сервисов", "nice_to_have": None})
+
+    monkeypatch.setattr(OpenAIChatProvider, "generate", generate)
+    caplog.set_level("INFO", logger=LOGGER.name)
+    services = build_services(db, tmp_path)
+    client = TestClient(create_app(services, readiness=lambda: None, storage_status=lambda: {}))
+    connection_input = {"name": "Тестовая модель", "adapter_type": "openai_compatible_chat", "model": "model-one",
+                        "endpoint": "http://127.0.0.1:11099/v1/chat/completions", "new_key": "synthetic-extraction-key"}
+    connection = checked(client.post("/api/connections", json=connection_input))
+    demand = "/api/demand"
+    selection_input = {"name": "Backend", "prompt_id": 21, "sources": ["requirements", "key_skills"], "min_df": 1}
+    selection = checked(client.post(demand + "/selections", json=selection_input))
+    workspace_id = selection["selection_id"]
+    selection_path = demand + "/selections/" + workspace_id
+    workspace_path = demand + "/workspaces/" + workspace_id
+    path = workspace_path + "/extractions"
+    sample = checked(client.post(selection_path + "/sample", json={"selection_revision": 1, "workspace_revision": 0}))
+    workspace = checked(client.put(workspace_path + "/vacancies", json={
+        "revision": sample["revision"], "vacancy_keys": ["2"], "included": False,
+    }))
+    original = checked(client.post(workspace_path + "/snapshot", json={"revision": workspace["revision"]}))
+    request = {"revision": workspace["revision"], "vacancy_keys": ["1", "2", "3"], "prompt_id": 21,
+               "connection_id": connection["connection_id"], "run_id": new_id()}
+    assert client.post(path, json=request | {"revision": 1}).json()["code"] == "DEMAND_REVISION_CONFLICT"
+    assert client.post(path, json=request | {"vacancy_keys": ["1", "999"]}).json()["code"] == "DEMAND_VACANCY_NOT_FOUND"
+    assert client.post(path, json=request | {"connection_id": new_id()}).status_code == 404
+    assert checked(client.get(path))["runs"] == []
+    queued = client.post(path, json=request)
+    run = checked(queued)
+    detail_path = path + "/" + run["run_id"]
+    assert run["correlation_id"] == queued.headers["X-Correlation-ID"]
+    assert checked(client.post(path, json=request | {"vacancy_keys": ["3", "2", "1"]})) == run
+    assert client.post(path, json=request | {"vacancy_keys": ["1"]}).status_code == 409
+    assert [item["vacancy_key"] for item in checked(client.get(detail_path))["items"]] == ["1", "2", "3"]
+
+    original_save = CollectionCatalogSession.save_extraction
+
+    def interrupt_after_write(session, card_id, *args):
+        original_save(session, card_id, *args)
+        raise KeyboardInterrupt()
+
+    worker = build_manual_extraction_worker(db)
+    with monkeypatch.context() as patch:
+        patch.setattr(CollectionCatalogSession, "save_extraction", interrupt_after_write)
+        with pytest.raises(KeyboardInterrupt):
+            worker.run_one()
+    assert checked(client.get(detail_path))["state"] == "running"
+
+    def fail_write(session, card_id, *args):
+        if card_id == 3:
+            raise ApplicationError("COLLECTION_EXTRACTION_WRITE_FAILED", "Тестовый сбой записи.", 503)
+        return original_save(session, card_id, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(CollectionCatalogSession, "save_extraction", fail_write)
+        assert build_manual_extraction_worker(db).run_one()
+    failed = checked(client.get(detail_path))
+    assert failed["state"] == "failed" and failed["attempts"] == 2
+    assert [item["error_code"] for item in failed["items"]] == [None, "COLLECTION_EXTRACTION_INVALID", "COLLECTION_EXTRACTION_WRITE_FAILED"]
+    assert len(calls) == 3
+
+    bad.remove(("Исходный промпт", "Вакансия 2"))
+    retry = client.post(detail_path + "/retry")
+    assert retry.status_code == 202
+    assert worker.run_one()
+    assert len(calls) == 4 and calls[-1][1] == "Вакансия 2"
+    assert checked(client.get(detail_path))["succeeded"] == 3
+    event_fields = [record.runtime_event for record in caplog.records if hasattr(record, "runtime_event")]
+    assert any(event.get("run_id") == run["run_id"] and event["event"] == "provider.request.completed"
+               and event["correlation_id"] == run["correlation_id"] for event in event_fields)
+    assert any(event.get("request_correlation_id") == retry.headers["X-Correlation-ID"] for event in event_fields)
+    assert not any(value in json.dumps(event_fields, ensure_ascii=False)
+                   for value in ("Исходный промпт", "Описание 2", connection_input["new_key"]))
+
+    repeated = checked(client.post(path, json=request | {"run_id": new_id()}))
+    assert worker.run_one()
+    assert len(calls) == 4
+    assert checked(client.get(path + "/" + repeated["run_id"]))["succeeded"] == 3
+
+    recalculated = checked(client.post(selection_path + "/sample", json={
+        "selection_revision": 1, "workspace_revision": workspace["revision"],
+    }))
+    assert recalculated["body"]["excluded_vacancies"] == ["2"]
+    assert [row["key"] for row in recalculated["body"]["vacancies"] if row["extraction"]] == ["3", "2", "1"]
+    extract = next(row for row in recalculated["body"]["vacancies"] if row["key"] == "1")
+    assert extract["fields"]["responsibilities"] == "Поддержка сервисов" and extract["fields"]["nice_to_have"] is None
+    term = next(term for term in recalculated["body"]["terms"] if term["term"] == "kubernetes")
+    assert set(term["origins"][0]["vacancy_keys"]) == {"1", "3"}
+    new_snapshot = checked(client.post(workspace_path + "/snapshot", json={"revision": recalculated["revision"]}))
+    assert new_snapshot["checksum"] != original["checksum"]
+    assert checked(client.get(demand + "/snapshots/" + original["snapshot_id"])) == original
+    options = checked(client.get("/api/adaptations/inputs", params={"demand_id": new_snapshot["snapshot_id"]}))
+    assert options["demand"][0]["snapshot_id"] == new_snapshot["snapshot_id"]
+
+    single = request | {"revision": recalculated["revision"], "vacancy_keys": ["1"]}
+    save_prompt("Отложенный промпт")
+    older = checked(client.post(path, json=single | {"run_id": new_id()}))
+    assert worker.run_one()
+    save_prompt("Новая инструкция")
+    checked(client.post(path, json=single | {"run_id": new_id()}))
+    assert worker.run_one()
+    checked(client.put("/api/connections/" + connection["connection_id"], json=(connection_input | {
+        "model": "model-two", "new_key": None, "expected_revision": connection["revision_id"],
+    })))
+    checked(client.post(path, json=single | {"run_id": new_id()}))
+    assert worker.run_one()
+    bad.clear()
+    older_path = path + "/" + older["run_id"]
+    checked(client.post(older_path + "/retry"))
+    assert worker.run_one()
+    assert checked(client.get(older_path))["superseded"] == 1
+    [latest], _ = services.demand.vacancies.sample(VacancyFilters(prompt_id=21), vacancy_id="101")
+    assert latest["fields"]["requirements"] == "Kubernetes model-two Новая инструкция"
+
+    checked(client.put(selection_path, json=selection_input | {"revision": 1, "search_query": "Docker"}))
+    assert client.post(path, json=single | {"run_id": new_id()}).json()["code"] == "DEMAND_SELECTION_CONFLICT"

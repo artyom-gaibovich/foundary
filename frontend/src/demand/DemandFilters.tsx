@@ -11,13 +11,14 @@ const experienceLabels = [
 ];
 const pointLabels = { id: 'hh-id вакансии', url: 'Ссылка на вакансию hh.ru', text: 'Текст вакансии' };
 
-export function DemandFilters({ form, update, loading, submit, submitDisabled, catalog, catalogStatus, settings }: {
+export function DemandFilters({ form, update, loading, submit, submitDisabled, saveBeforeCalculation, catalog, catalogStatus, settings }: {
   form: Form; update: (value: Partial<Form>) => void; loading: boolean; submit: (event: FormEvent) => void;
-  submitDisabled: boolean; catalog?: Catalog; catalogStatus?: ReactNode; settings?: ReactNode;
+  submitDisabled: boolean; saveBeforeCalculation: boolean; catalog?: Catalog; catalogStatus?: ReactNode; settings?: ReactNode;
 }) {
   const niche = form.source === 'niche';
   const source = form.source === 'niche' ? 'id' : form.source;
   const structured = niche || source === 'id';
+  const calculateLabel = saveBeforeCalculation ? 'Сохранить и рассчитать' : 'Рассчитать выборку';
   const toggle = (values: string[], value: string) => values.includes(value) ? values.filter(item => item !== value) : [...values, value];
 
   return <form className="document demand-filters" onSubmit={submit} aria-busy={loading}>
@@ -95,7 +96,7 @@ export function DemandFilters({ form, update, loading, submit, submitDisabled, c
         </div>
       </details>
       <ActionButton type="submit" variant="contained" disabled={loading || submitDisabled}>
-        {niche ? 'Рассчитать выборку' : 'Проверить вакансию'}
+        {niche ? calculateLabel : 'Проверить вакансию'}
       </ActionButton>
     </fieldset>
   </form>;

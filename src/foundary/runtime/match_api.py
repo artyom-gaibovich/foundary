@@ -48,8 +48,8 @@ def match_routes(services):
         return services.vacancy_matches.save(body.model_dump(), identity)
 
     @router.get("/vacancy-match-subscriptions")
-    def subscriptions():
-        return {"subscriptions": services.vacancy_matches.subscriptions()}
+    def subscriptions(selection_id: UUID | None = None):
+        return {"subscriptions": services.vacancy_matches.subscriptions(selection_id=selection_id)}
 
     @router.post("/vacancy-match-subscriptions", status_code=201)
     def create(body: SubscriptionBody):
@@ -58,6 +58,11 @@ def match_routes(services):
     @router.put("/vacancy-match-subscriptions/{identity}")
     def update(identity: UUID, body: SubscriptionBody):
         return save(body, identity)
+
+    @router.delete("/vacancy-match-subscriptions/{identity}")
+    def delete(identity: UUID, revision: int = Query(ge=1)):
+        services.vacancy_matches.delete(identity, revision)
+        return {"deleted": True}
 
     @router.get("/vacancy-matches")
     def matches(offset: int = Query(default=0, ge=0)):

@@ -4,7 +4,7 @@ import json
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from foundary.common import view_json
@@ -104,6 +104,15 @@ class VacancyChoices(RevisionBody):
     included: bool
 
 
+class ExtractionStart(RevisionBody):
+    run_id: UUID
+    vacancy_keys: list[Annotated[str, Field(min_length=1, max_length=10, pattern=r"^[0-9]+$")]] = Field(
+        min_length=1, max_length=MAX_SAMPLE,
+    )
+    prompt_id: int = Field(ge=1, le=4294967295)
+    connection_id: UUID
+
+
 class TermChoice(RevisionBody):
     term: str = Field(min_length=1)
     selected: bool
@@ -170,6 +179,24 @@ def demand_routes(services):
     def term(workspace_id: UUID, body: TermChoice):
         result = services.demand.select(str(workspace_id), body.revision, body.term, body.selected)
         return json.loads(view_json(result))
+
+    @router.post("/workspaces/{workspace_id}/extractions", status_code=202)
+    def start_extraction(workspace_id: UUID, body: ExtractionStart):
+        return services.manual_extraction.start(
+            str(workspace_id), body.revision, body.vacancy_keys, body.prompt_id, str(body.connection_id), str(body.run_id),
+        )
+
+    @router.get("/workspaces/{workspace_id}/extractions")
+    def extraction_runs(workspace_id: UUID, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+        return {"runs": services.manual_extraction.runs(str(workspace_id), limit, offset)}
+
+    @router.get("/workspaces/{workspace_id}/extractions/{run_id}")
+    def extraction_run(workspace_id: UUID, run_id: UUID):
+        return services.manual_extraction.run(str(workspace_id), str(run_id))
+
+    @router.post("/workspaces/{workspace_id}/extractions/{run_id}/retry", status_code=202)
+    def retry_extraction(workspace_id: UUID, run_id: UUID):
+        return services.manual_extraction.retry(str(workspace_id), str(run_id))
 
     @router.post("/workspaces/{workspace_id}/snapshot", status_code=201)
     def freeze(workspace_id: UUID, body: RevisionBody):

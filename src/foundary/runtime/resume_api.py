@@ -221,6 +221,10 @@ def workspace_routes(services):
     def candidates():
         return {"items": view(services.workspace_reader.candidates())}
 
+    @routes.get("/versions")
+    def version_options():
+        return {"items": services.workspace_reader.version_options()}
+
     @routes.get("/resumes/{resume_id}/groups")
     def groups(resume_id: UUID, archived: bool = False, page: int = Query(1, ge=1)):
         return view(services.workspace_reader.groups(str(resume_id), archived, page))

@@ -54,11 +54,13 @@ function VacancyDetails({ vacancy, included }: { vacancy: Vacancy; included?: bo
   </div>;
 }
 
-export function VacancyTable({ data, busy, disabled, changeParticipation }: {
+export function VacancyTable({ data, busy, disabled, changeParticipation, startExtraction }: {
   data: Demand; busy: boolean; disabled: boolean;
   changeParticipation?: (keys: string[], included: boolean) => void;
+  startExtraction?: (keys: string[]) => void;
 }) {
   const point = data.mode === 'point';
+  const selectable = !point && Boolean(changeParticipation || startExtraction);
   const compact = useCompact();
   const [query, setQuery] = useState('');
   const [participation, setParticipation] = useState('');
@@ -116,6 +118,7 @@ export function VacancyTable({ data, busy, disabled, changeParticipation }: {
     return matches;
   }, [data.vacancies, excluded, normalized, participation, extraction, publication, sort]);
   const selectedCount = selection.ids.size;
+  const extractionKeys = [...selection.ids].map(String).filter(key => vacancies.get(key)?.source === 'clickhouse');
 
   function updateFilter(setter: (value: string) => void, value: string) {
     setter(value);
@@ -149,10 +152,14 @@ export function VacancyTable({ data, busy, disabled, changeParticipation }: {
         <option value="unknown">Неизвестна</option>
       </SelectField>
     </div>}
-    {changeParticipation && !point && data.vacancies.length > 0 && <div className="ui-table-toolbar">
+    {selectable && data.vacancies.length > 0 && <div className="ui-table-toolbar">
       <span role="status">Выбрано вакансий: {selectedCount}</span>
-      <ActionButton size="small" disabled={disabled || !selectedCount} onClick={() => beginChange(true)}>Включить в расчёт</ActionButton>
-      <ActionButton size="small" disabled={disabled || !selectedCount} onClick={() => beginChange(false)}>Исключить из расчёта</ActionButton>
+      {startExtraction && <ActionButton size="small" disabled={disabled || !extractionKeys.length}
+        onClick={() => startExtraction(extractionKeys)}>Запустить извлечение</ActionButton>}
+      {changeParticipation && <>
+        <ActionButton size="small" disabled={disabled || !selectedCount} onClick={() => beginChange(true)}>Включить в расчёт</ActionButton>
+        <ActionButton size="small" disabled={disabled || !selectedCount} onClick={() => beginChange(false)}>Исключить из расчёта</ActionButton>
+      </>}
       <ActionButton size="small" variant="text" disabled={!selectedCount} onClick={() => setSelection(emptySelection())}>Снять выделение</ActionButton>
     </div>}
     <RecordsTable label={point ? 'Вакансия' : 'Состав выборки'}
@@ -160,7 +167,7 @@ export function VacancyTable({ data, busy, disabled, changeParticipation }: {
       columnVisibilityModel={{ employer: !compact, published: !compact && !point, included: !compact && !point }}
       paginationModel={page} onPaginationModelChange={setPage}
       sortingMode="server" sortModel={sort} onSortModelChange={setSort}
-      checkboxSelection={Boolean(changeParticipation) && !point}
+      checkboxSelection={selectable}
       localeText={selectionLabels} disableRowSelectionExcludeModel
       rowSelectionModel={selection} onRowSelectionModelChange={setSelection}
       emptyMessage={data.vacancies.length ? 'Вакансии по этим фильтрам не найдены.'

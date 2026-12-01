@@ -19,13 +19,19 @@ class MatchStore:
             conn.commit()
             yield locked
 
-    def subscriptions(self, *, at=None):
+    def subscriptions(self, *, at=None, selection_id=None):
         with self.db.connection() as conn:
             if at is None:
-                return conn.execute("SELECT * FROM vacancy_match_subscriptions ORDER BY name, id").fetchall()
+                return conn.execute("""
+                    SELECT id, version_id, selection_id, connection_id, name, goal,
+                           required_terms, enabled, active_since, revision
+                    FROM vacancy_match_subscriptions
+                    WHERE deleted_at IS NULL AND (%s::uuid IS NULL OR selection_id=%s)
+                    ORDER BY name, id
+                    """, (selection_id, selection_id)).fetchall()
             return conn.execute("""
                 SELECT * FROM vacancy_match_subscriptions
-                WHERE enabled AND active_since <= %s ORDER BY id
+                WHERE deleted_at IS NULL AND enabled AND active_since <= %s ORDER BY id
                 """, (at,)).fetchall()
 
     def save(self, value, identity=None):
@@ -36,17 +42,40 @@ class MatchStore:
                 return conn.execute("""
                     INSERT INTO vacancy_match_subscriptions
                     (id, version_id, selection_id, connection_id, name, goal, required_terms, enabled)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id, version_id, selection_id, connection_id, name, goal,
+                              required_terms, enabled, active_since, revision
                     """, (new_id(), *fields)).fetchone()
             row = conn.execute("""
                 UPDATE vacancy_match_subscriptions
                 SET version_id=%s, selection_id=%s, connection_id=%s, name=%s, goal=%s,
                     required_terms=%s, enabled=%s, revision=revision+1, active_since=clock_timestamp()
-                WHERE id=%s AND revision=%s RETURNING *
+                WHERE id=%s AND revision=%s AND deleted_at IS NULL
+                RETURNING id, version_id, selection_id, connection_id, name, goal,
+                          required_terms, enabled, active_since, revision
                 """, (*fields, identity, value["revision"])).fetchone()
             if row is None:
-                raise ApplicationError("VACANCY_SUBSCRIPTION_CONFLICT", "Откройте актуальную редакцию подписки.", 409)
+                self._raise_stale_subscription(conn, identity)
             return row
+
+    def delete(self, identity, revision):
+        with self.db.connection(write=True) as conn:
+            row = conn.execute("""
+                UPDATE vacancy_match_subscriptions
+                SET deleted_at=clock_timestamp(), enabled=false, revision=revision+1
+                WHERE id=%s AND revision=%s AND deleted_at IS NULL RETURNING id
+                """, (identity, revision)).fetchone()
+            if row is None:
+                self._raise_stale_subscription(conn, identity)
+
+    @staticmethod
+    def _raise_stale_subscription(conn, identity):
+        if not conn.execute("""
+            SELECT 1 FROM vacancy_match_subscriptions WHERE id=%s AND deleted_at IS NULL
+            """, (identity,)).fetchone():
+            raise ApplicationError("VACANCY_SUBSCRIPTION_NOT_FOUND", "Подписка уже недоступна.", 404)
+        raise ApplicationError("VACANCY_SUBSCRIPTION_CONFLICT",
+                               "Подписка изменилась. Загрузите актуальную редакцию.", 409)
 
     def pending_run(self):
         with self.db.connection() as conn:
@@ -73,9 +102,13 @@ class MatchStore:
                 cur.executemany("""
                     INSERT INTO vacancy_match_jobs
                     (id, run_id, subscription_id, subscription_revision, hh_id, digest, rank, expires_at, input)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    SELECT %s,%s,s.id,s.revision,%s,%s,%s,%s,%s
+                    FROM vacancy_match_subscriptions s
+                    WHERE s.id=%s AND s.revision=%s AND s.deleted_at IS NULL AND s.enabled
+                    FOR SHARE OF s
                     ON CONFLICT (subscription_id, subscription_revision, digest) DO NOTHING
-                    """, [(new_id(), run_id, *job[:-1], Jsonb(job[-1])) for job in jobs])
+                    """, [(new_id(), run_id, hh_id, digest, rank, expires_at, Jsonb(body), subscription_id, revision)
+                          for subscription_id, revision, hh_id, digest, rank, expires_at, body in jobs])
             conn.execute("UPDATE vacancy_match_runs SET planned=true WHERE run_id=%s", (run_id,))
 
     def claim(self, now=None):
@@ -86,7 +119,8 @@ class MatchStore:
                 UPDATE vacancy_match_jobs j SET state='failed', error_code='VACANCY_MATCH_OBSOLETE'
                 FROM vacancy_match_subscriptions s
                 WHERE s.id=j.subscription_id AND j.state='pending'
-                AND (j.expires_at < %s OR NOT s.enabled OR s.revision <> j.subscription_revision)
+                AND (j.expires_at < %s OR s.deleted_at IS NOT NULL OR NOT s.enabled
+                     OR s.revision <> j.subscription_revision)
                 """, (now,))
             row = conn.execute("""
                 WITH spent AS (
@@ -98,9 +132,10 @@ class MatchStore:
                 JOIN vacancy_match_runs m USING (run_id) JOIN vacancy_collection_runs c USING (run_id)
                 LEFT JOIN vacancy_match_results r USING (digest)
                 LEFT JOIN spent b ON b.subscription_id=j.subscription_id
-                WHERE j.state='pending' AND j.available_at <= %s AND s.enabled AND s.revision=j.subscription_revision
+                WHERE j.state='pending' AND j.available_at <= %s AND s.deleted_at IS NULL
+                  AND s.enabled AND s.revision=j.subscription_revision
                 AND (r.body IS NOT NULL OR (coalesce(b.count,0) < 10 AND coalesce((SELECT sum(count) FROM spent),0) < 100))
-                ORDER BY j.rank DESC, m.ready_at, j.hh_id, j.id LIMIT 1
+                ORDER BY j.rank DESC, m.ready_at, j.hh_id, j.id LIMIT 1 FOR SHARE OF s
                 """, (day, now)).fetchone()
             if row and row["cached"] is None:
                 conn.execute("""
@@ -125,7 +160,7 @@ class MatchStore:
             conn.execute("UPDATE vacancy_match_jobs SET state='done', error_code=NULL WHERE id=%s", (row["id"],))
             current = conn.execute("SELECT * FROM vacancy_match_subscriptions WHERE id=%s FOR UPDATE",
                                    (row["subscription_id"],)).fetchone()
-            if not current["enabled"] or current["revision"] != row["subscription_revision"]:
+            if current["deleted_at"] is not None or not current["enabled"] or current["revision"] != row["subscription_revision"]:
                 return
             if result["score"] < 75:
                 conn.execute("""

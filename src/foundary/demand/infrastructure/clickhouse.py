@@ -144,12 +144,26 @@ class ClickHouseVacancyReader:
             """).named_results())
         return {"collection_queries": [query for (query,) in queries], "prompts": prompts}
 
+    def extraction_cards(self, card_ids):
+        with demand_client() as client:
+            rows = client.query("""
+                SELECT id, vacancy_id, title, description, key_skills, updated_at
+                FROM hh.vacancies FINAL WHERE id IN {card_ids:Array(UInt32)}
+                """, parameters={"card_ids": sorted(card_ids)}).named_results()
+            cards = {}
+            for row in rows:
+                card_id = row.pop("id")
+                row["updated_at"] = utc_iso(row["updated_at"])
+                cards[card_id] = row
+            return cards
+
     def prompt(self, prompt_id):
         with demand_client() as client:
-            return next(client.query("""
-                SELECT id, name, model, prompt_text FROM hh.prompts WHERE type = 'extract' AND id = {id:UInt32}
+            row = next(client.query("""
+                SELECT id, name, model, prompt_text, created_at FROM hh.prompts WHERE type = 'extract' AND id = {id:UInt32}
                 ORDER BY created_at DESC LIMIT 1
             """, parameters={"id": prompt_id}).named_results(), None)
+            return {**row, "created_at": utc_iso(row["created_at"])} if row is not None else None
 
     @staticmethod
     def _map(row):
