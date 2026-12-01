@@ -288,7 +288,7 @@ hh-collection-up: ## Запустить сборщик вакансий или �
 	image=$$(docker inspect --format '{{.Image}}' foundary-admin-api); \
 	ADMIN_APP_IMAGE="$$image" $(COMPOSE_DB) up -d --no-deps --no-build --pull never foundary-vacancy-collection
 
-.PHONY: admin-up admin-stop admin-migrate admin-analyze admin-copy admin-verify admin-cutover admin-backup admin-restore admin-test
+.PHONY: admin-up admin-stop admin-migrate admin-analyze admin-copy admin-verify admin-cutover admin-seed admin-backup admin-restore admin-test
 
 admin-up: ## Безопасный старт админки и ClickHouse без старого TRUNCATE-init
 	@set -e; \
@@ -316,6 +316,9 @@ admin-verify: ## Сверить полное содержание и связи 
 
 admin-cutover: ## Явно переключить хранение после сверки (ADMIN_ARGS с hash и подтверждением)
 	$(COMPOSE_DB) exec foundary-admin-api foundary-admin cutover $(ADMIN_ARGS)
+
+admin-seed: ## Загрузить стартовое направление и профиль после переключения на PostgreSQL
+	$(COMPOSE_DB) run --rm -T --no-deps foundary-postgres-init psql -X -v ON_ERROR_STOP=1 -f - < seeds/postgres/starter_settings.sql
 
 admin-backup: ## Согласованная копия базы и файлов (ADMIN_ARGS='--directory /var/lib/foundary/backups/name')
 	$(COMPOSE_DB) exec foundary-admin-api foundary-admin backup $(ADMIN_ARGS)

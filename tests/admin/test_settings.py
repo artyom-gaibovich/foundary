@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
+from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from psycopg.errors import RaiseException
 from psycopg.types.json import Jsonb
 
-from foundary.common import ApplicationError, new_id
+from foundary.common import ApplicationError, checksum, new_id
 from foundary.runtime.api import create_app
 from foundary.runtime.bootstrap import build_services
 from foundary.settings.domain.rules import RuleLayer, resolve
@@ -110,6 +111,49 @@ def edit(client, definition_id, kind, body, expected=None, stage="draft"):
     return client.put(f"/api/settings/workspaces/{definition_id}", json={
         **AUDIT, "kind": kind, "body": body, "expected_revision_id": expected, "stage": stage,
     })
+
+
+def test_postgres_starter_settings_are_usable_and_repeatable(db, tmp_path):
+    seed = Path("seeds/postgres/starter_settings.sql").read_text(encoding="utf-8")
+    with db.connection() as conn:
+        conn.autocommit = True
+        conn.execute(seed)
+        revisions = conn.execute("SELECT * FROM settings_revisions").fetchall()
+        registered = conn.execute("SELECT revision_id, checksum FROM settings_rule_revisions").fetchall()
+        rule_checksums = {str(row["revision_id"]): row["checksum"] for row in registered}
+        assert conn.execute("SELECT count(*) AS total FROM resume_versions").fetchone()["total"] == 0
+
+    assert {row["kind"] for row in revisions} == {"profession", "profile"}
+    for row in revisions:
+        body, _ = prepare(row["kind"], row["body"], str(row["definition_id"]), str(row["revision_id"]))
+        assert row["body"] == body and row["checksum"] == checksum(body)
+        for item in body["rules"]:
+            assert rule_checksums[item["revision_id"]] == checksum(item)
+
+    with client_for(db, tmp_path) as client:
+        items = client.get("/api/settings/workspaces").json()["workspaces"]
+        direction, profile = (next(item for item in items if item["key"] == key) for key in ("it", "techie"))
+        assert direction["active_revision_id"] and profile["active_revision_id"]
+        response = client.post("/api/settings/resolve", json={
+            "context": {"mode": "niche"}, "profession_id": direction["definition_id"],
+            "profile_id": profile["definition_id"],
+        })
+        assert response.status_code == 200, response.text
+        resolved = response.json()
+        assert resolved["can_start"] and resolved["max_skills"] == 20
+        assert {"CR-006", "LOG-001", "DATE-ORDER", "TECH-001"} <= {
+            entry["rule"]["rule_id"] for entry in resolved["effective_rules"]
+        }
+
+        updated = edit(client, profile["definition_id"], "profile", {
+            "key": "techie", "label": "Профиль оператора", "preset": "techie", "rules": [],
+        }, profile["latest_revision_id"])
+        assert updated.status_code == 201, updated.text
+        with db.connection() as conn:
+            conn.autocommit = True
+            conn.execute(seed)
+            assert conn.execute("SELECT count(*) AS total FROM settings_revisions").fetchone()["total"] == 3
+        assert client.get(f"/api/settings/workspaces/{profile['definition_id']}").json() == updated.json()
 
 
 def test_postgres_racing_first_save_and_racing_edit(db, tmp_path):

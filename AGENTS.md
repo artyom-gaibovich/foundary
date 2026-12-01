@@ -59,6 +59,7 @@ Docker Compose читает `.env` из корня проекта. `make init-en
 1. Выполни `python3 tools/admin/setup_runtime_secrets.py`, затем `make admin-up`. Для своего `ADMIN_RUNTIME_SECRETS_DIR` передай тот же каталог в `--directory`. На Linux секреты должны быть доступны пользователю контейнера с UID `1000`.
 1. Проверь `curl --fail http://127.0.0.1:11180/health/ready`. Ожидается `{"ready":true}`. При изменении `ADMIN_HTTP_PORT` используй настроенный порт во всех проверках. При сбое выполни `docker compose -f docker-compose.yaml ps -a` и `docker compose -f docker-compose.yaml logs foundary-postgres-init foundary-admin-api`.
 1. Выполни `make db-schema`, затем `make admin-verify`. Если сверка вернула `"verified":true` и `"rows":0`, подставь полученный `report_hash` в `make admin-cutover ADMIN_ARGS='--expected-report-hash REPORT_HASH --confirm-source-quiesced'`. Проверь `curl --fail http://127.0.0.1:11180/api/storage`. Поле `backend` должно стать `postgres`.
+1. Выполни `make admin-seed` после переключения на PostgreSQL. В «Редакторе направлений» появится активная структура «IT-разработчик», а в разделе «Правила и профили» — профиль «Айтишник». [Скрипт стартовых данных](./seeds/postgres/starter_settings.sql)
 
 Полный порядок первого запуска приведён в [README.md](./README.md#запуск-с-нуля).
 
@@ -126,3 +127,4 @@ Docker Compose читает `.env` из корня проекта. `make init-en
 | 1.0.7 | 2026-09-21 | Запрос пользователя: поправить нумерацию версий | Claude Code | Claude Opus 5 | Исправлена нумерация таблицы версий по [DOC-024](./rules/documentation-rules.md#жизненный-цикл-документа): запись `revise-kit-composition` от 2026-09-10 несла номер `1.0.1`, уже занятый записью от 2026-08-20, и стояла после `1.0.4` — номер изменён на `1.0.5`; следующая за ней запись `adapt-rules-for-general-use` перенумерована с `1.0.5` на `1.0.6`. Порядок строк и их содержание не изменялись |
 | 1.0.8 | 2026-11-24 | OpenSpec change `add-structured-runtime-logging` | Codex | GPT-6 | Подключено согласованное правило технического логирования |
 | 1.0.9 | 2026-12-01 | FNDR-021 | Codex | GPT-6 | Добавлены карта системы, порядок первого запуска и обновления, проверки готовности и ссылки на инструкции эксплуатации. Убраны ссылки на удалённые правила архитектуры |
+| 1.0.10 | 2026-12-01 | Запрос пользователя о стартовых настройках | Codex | GPT-6 | В порядок первого запуска добавлена загрузка структуры и профиля командой `make admin-seed` |
