@@ -1,19 +1,5 @@
--- Стартовые настройки Foundary. Применяются после миграций и переключения на PostgreSQL.
+-- Стартовые настройки для новой базы PostgreSQL до переключения прикладной записи.
 -- Контрольные суммы соответствуют foundary.common.checksum для каждой редакции.
-BEGIN;
-
--- Барьер записи и блокировка редактора совпадают с блокировками приложения.
-SELECT pg_advisory_xact_lock_shared(43600902);
-SELECT pg_advisory_xact_lock(43600903);
-
-DO $check$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM admin_runtime WHERE singleton AND backend = 'postgres') THEN
-        RAISE EXCEPTION 'Сначала переключите хранилище на PostgreSQL через make admin-cutover.';
-    END IF;
-END;
-$check$;
-
 WITH starter(definition_id, revision_id, kind, setting_key, body, checksum) AS (
     VALUES (
         '60d39df7-f20e-4d88-bd70-f739f24b43aa'::uuid,
@@ -258,11 +244,9 @@ WITH starter(definition_id, revision_id, kind, setting_key, body, checksum) AS (
     INSERT INTO settings_revisions(revision_id, definition_id, kind, body, checksum, actor, reason)
     SELECT s.revision_id, s.definition_id, s.kind, s.body, s.checksum, 'seed', 'Стартовые настройки Foundary'
     FROM starter AS s
-    WHERE NOT EXISTS (
-        SELECT 1 FROM settings_workspaces AS w WHERE (w.kind, w.setting_key) = (s.kind, s.setting_key)
-    ) AND NOT EXISTS (
-        SELECT 1 FROM settings_revisions AS r WHERE r.definition_id = s.definition_id
-    )
+    WHERE EXISTS (SELECT 1 FROM admin_runtime WHERE singleton AND backend = 'pending')
+      AND NOT EXISTS (SELECT 1 FROM legacy_rows)
+      AND NOT EXISTS (SELECT 1 FROM settings_revisions)
     RETURNING revision_id, definition_id, kind, body
 ), entries AS (
     INSERT INTO settings_workspace_entries(revision_id, stage)
@@ -277,5 +261,3 @@ WITH starter(definition_id, revision_id, kind, setting_key, body, checksum) AS (
 INSERT INTO settings_workspaces(definition_id, kind, setting_key, active_revision_id, latest_revision_id)
 SELECT i.definition_id, i.kind, s.setting_key, i.revision_id, i.revision_id
 FROM inserted AS i JOIN starter AS s USING (revision_id);
-
-COMMIT;

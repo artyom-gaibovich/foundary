@@ -3,8 +3,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
-from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -17,6 +17,8 @@ from foundary.runtime.api import create_app
 from foundary.runtime.bootstrap import build_services
 from foundary.settings.domain.rules import RuleLayer, resolve
 from foundary.settings.domain.workspace import prepare
+from foundary.storage.legacy import CATALOG, cutover, verify
+from foundary.storage.migrations import migrate
 
 AUDIT = {"actor": "Оператор теста", "reason": "Проверка синтетических настроек"}
 
@@ -113,11 +115,10 @@ def edit(client, definition_id, kind, body, expected=None, stage="draft"):
     })
 
 
-def test_postgres_starter_settings_are_usable_and_repeatable(db, tmp_path):
-    seed = Path("seeds/postgres/starter_settings.sql").read_text(encoding="utf-8")
+def test_postgres_starter_settings_are_usable_and_repeatable(empty_db, tmp_path):
+    db = empty_db
+    migrate(db, "migrations/admin")
     with db.connection() as conn:
-        conn.autocommit = True
-        conn.execute(seed)
         revisions = conn.execute("SELECT * FROM settings_revisions").fetchall()
         registered = conn.execute("SELECT revision_id, checksum FROM settings_rule_revisions").fetchall()
         rule_checksums = {str(row["revision_id"]): row["checksum"] for row in registered}
@@ -129,6 +130,11 @@ def test_postgres_starter_settings_are_usable_and_repeatable(db, tmp_path):
         assert row["body"] == body and row["checksum"] == checksum(body)
         for item in body["rules"]:
             assert rule_checksums[item["revision_id"]] == checksum(item)
+
+    source = SimpleNamespace(read=lambda: {table: [] for table in CATALOG})
+    report = verify(db, source.read())
+    assert report["verified"] and report["rows"] == 0
+    cutover(db, source, report["report_hash"], source_quiesced=True)
 
     with client_for(db, tmp_path) as client:
         items = client.get("/api/settings/workspaces").json()["workspaces"]
@@ -149,11 +155,16 @@ def test_postgres_starter_settings_are_usable_and_repeatable(db, tmp_path):
             "key": "techie", "label": "Профиль оператора", "preset": "techie", "rules": [],
         }, profile["latest_revision_id"])
         assert updated.status_code == 201, updated.text
+        migrate(db, "migrations/admin")
         with db.connection() as conn:
-            conn.autocommit = True
-            conn.execute(seed)
             assert conn.execute("SELECT count(*) AS total FROM settings_revisions").fetchone()["total"] == 3
         assert client.get(f"/api/settings/workspaces/{profile['definition_id']}").json() == updated.json()
+
+
+def test_postgres_starter_settings_skip_activated_database(db):
+    db.ready("migrations/admin")
+    with db.connection() as conn:
+        assert conn.execute("SELECT 1 FROM settings_workspaces").fetchone() is None
 
 
 def test_postgres_racing_first_save_and_racing_edit(db, tmp_path):
