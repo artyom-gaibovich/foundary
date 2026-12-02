@@ -167,6 +167,4 @@ npm --prefix frontend run build
 
 ## Публикация релиза
 
-1. Сверьте номер версии в [`pyproject.toml`](./pyproject.toml), [`frontend/package.json`](./frontend/package.json) и [`frontend/package-lock.json`](./frontend/package-lock.json). Запустите проверки из раздела [«Разработка»](#разработка) и убедитесь, что нужный коммит уже в `main` на GitHub.
-1. Откройте [форму создания релиза](https://github.com/artyom-gaibovich/foundary/releases/new). В **Choose a tag** создайте тег `vX.Y.Z` с номером версии, например `v0.1.1`. В **Target** выберите `main`.
-1. Укажите заголовок `Foundary vX.Y.Z`, добавьте описание изменений и нажмите **Publish release**. Бейдж в начале README обновится после обновления кэша Shields.io.
+Поднимите версию, соберите интерфейс и отправьте тег по [порядку выпуска](./.agents/skills/foundary-release/SKILL.md). [Пайплайн](./.github/workflows/release.yml) проверит тег и опубликует GitHub Release с описанием из аннотированного тега и архивами исходников.
