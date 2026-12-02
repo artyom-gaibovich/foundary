@@ -8,6 +8,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Drawer from '@mui/material/Drawer';
 import MenuItem from '@mui/material/MenuItem';
+import type { SelectProps } from '@mui/material/Select';
 import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import useMediaQuery from '@mui/material/useMediaQuery';
 
@@ -21,8 +22,10 @@ export function FormField(props: TextFieldProps) {
   return <TextField size="small" {...props} />;
 }
 
-export function SelectField({ children, ...props }: Omit<TextFieldProps, 'select' | 'slotProps'>) {
-  return <FormField {...props} select slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+export function SelectField({ children, selectProps, ...props }: Omit<TextFieldProps, 'select' | 'slotProps'> & {
+  selectProps?: SelectProps;
+}) {
+  return <FormField {...props} select slotProps={{ select: { displayEmpty: true, ...selectProps }, inputLabel: { shrink: true } }}>
     {Children.map(children, child => {
       if (!isValidElement<ComponentProps<'option'>>(child) || child.type !== 'option') return null;
       return <MenuItem value={child.props.value} disabled={child.props.disabled}>{child.props.children}</MenuItem>;

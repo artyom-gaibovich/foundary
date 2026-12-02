@@ -4,7 +4,7 @@ import json
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Path, Query
+from fastapi import APIRouter, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from foundary.common import view_json
@@ -104,6 +104,14 @@ class VacancyChoices(RevisionBody):
     included: bool
 
 
+class FrequencyExportBody(RevisionBody):
+    vacancy_keys: list[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(min_length=1, max_length=MAX_SAMPLE)
+    sections: list[Literal["skills", "requirements", "responsibilities", "nice_to_have"]] = Field(
+        min_length=1, max_length=4,
+    )
+    prompt_id: int | None = Field(ge=1, le=4294967295)
+
+
 class ExtractionStart(RevisionBody):
     run_id: UUID
     vacancy_keys: list[Annotated[str, Field(min_length=1, max_length=10, pattern=r"^[0-9]+$")]] = Field(
@@ -174,6 +182,21 @@ def demand_routes(services):
             str(workspace_id), body.revision, body.vacancy_keys, body.included,
         )
         return json.loads(view_json(result))
+
+    @router.post("/workspaces/{workspace_id}/frequency-export/preview")
+    def preview_frequency_export(workspace_id: UUID, body: FrequencyExportBody):
+        return services.demand.preview_frequency_export(
+            str(workspace_id), body.revision, body.vacancy_keys, body.sections, body.prompt_id,
+        )
+
+    @router.post("/workspaces/{workspace_id}/frequency-export", response_class=Response)
+    def export_frequency(workspace_id: UUID, body: FrequencyExportBody):
+        filename, archive = services.demand.export_frequency(
+            str(workspace_id), body.revision, body.vacancy_keys, body.sections, body.prompt_id,
+        )
+        return Response(archive, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        })
 
     @router.put("/workspaces/{workspace_id}/term")
     def term(workspace_id: UUID, body: TermChoice):

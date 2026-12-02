@@ -66,6 +66,22 @@ def sample_conditions(filters, vacancy_id, has_publication, card_ids=None):
     return " AND ".join(conditions) or "1", parameters
 
 
+def latest_extractions_query(vacancy_condition, prompt_id, parameters):
+    prompt_condition = ""
+    if prompt_id is not None:
+        prompt_condition = "AND prompt_id = {prompt:UInt32}"
+        parameters["prompt"] = prompt_id
+    # Кортеж сохраняет NULL и связывает все поля с одной редакцией извлечения.
+    return f"""
+        SELECT vacancy_id, 1 AS found,
+            argMax(tuple(id, prompt_id, requirements, responsibilities, nice_to_have,
+                         human_verdict, updated_at), tuple(updated_at, prompt_id, id)) AS item
+        FROM hh.vacancy_extractions FINAL
+        WHERE {vacancy_condition} {prompt_condition}
+        GROUP BY vacancy_id
+    """
+
+
 class ClickHouseVacancyReader:
     def __init__(self, collection_cards=None):
         self.collection_cards = collection_cards
@@ -96,11 +112,7 @@ class ClickHouseVacancyReader:
         where, parameters = sample_conditions(filters, vacancy_id, "published_at" in columns, card_ids)
         publication = "published_at" if "published_at" in columns else "NULL AS published_at"
         archive = "archived" if "archived" in columns else "NULL AS archived"
-        prompt = ""
-        if filters.prompt_id is not None:
-            prompt = "AND prompt_id = {prompt:UInt32}"
-            parameters["prompt"] = filters.prompt_id
-        # Кортеж сохраняет NULL из выбранной редакции и связывает все поля с одним извлечением.
+        extracts = latest_extractions_query("vacancy_id IN (SELECT id FROM sample)", filters.prompt_id, parameters)
         query = f"""
             WITH sample AS (
                 SELECT id, vacancy_id, title, url, employer, description, key_skills,
@@ -108,15 +120,7 @@ class ClickHouseVacancyReader:
                 FROM hh.vacancies FINAL
                 WHERE {where}
                 ORDER BY published_at DESC NULLS LAST, id DESC LIMIT {{limit:UInt32}}
-            ), extracts AS (
-                SELECT vacancy_id, 1 AS found,
-                    argMax(tuple(id, prompt_id, requirements, responsibilities, nice_to_have,
-                                 human_verdict, updated_at), tuple(updated_at, prompt_id, id)) AS item
-                FROM hh.vacancy_extractions FINAL
-                WHERE vacancy_id IN (SELECT id FROM sample)
-                  {prompt}
-                GROUP BY vacancy_id
-            )
+            ), extracts AS ({extracts})
             SELECT v.id AS id, v.vacancy_id AS vacancy_id, v.title AS title, v.url AS url,
                    v.employer AS employer, v.description AS description, v.key_skills AS key_skills,
                    v.search_query AS search_query, v.experience AS experience,
@@ -131,6 +135,18 @@ class ClickHouseVacancyReader:
             ORDER BY v.published_at DESC NULLS LAST, v.id DESC
         """
         return list(client.query(query, parameters=parameters).named_results())
+
+    def latest_extractions(self, card_ids, prompt_id):
+        if not card_ids:
+            return {}
+        parameters = {"card_ids": sorted(card_ids)}
+        extracts = latest_extractions_query("vacancy_id IN {card_ids:Array(UInt32)}", prompt_id, parameters)
+        with demand_client() as client:
+            rows = client.query(f"""
+                SELECT vacancy_id, item.3 AS requirements, item.4 AS responsibilities, item.5 AS nice_to_have
+                FROM ({extracts})
+                """, parameters=parameters).named_results()
+            return {row["vacancy_id"]: row for row in rows}
 
     def catalog(self):
         with demand_client() as client:

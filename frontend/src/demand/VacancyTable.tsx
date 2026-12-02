@@ -3,6 +3,7 @@ import type { GridColDef, GridRowSelectionModel, GridSortModel } from '@mui/x-da
 import { ActionButton, ConfirmAction, DetailPanel, FilterField, SelectField, StatusBadge, useCompact } from '../ui/controls';
 import { gridPageSize, RecordsTable } from '../ui/RecordsTable';
 import { fieldLabels, type Demand, type Field, type Vacancy } from './model';
+import { FrequencyExportDialog, type FrequencyExportWorkspace } from './FrequencyExportDialog';
 
 const qualityLabels = {
   complete: 'Все поля заполнены',
@@ -54,13 +55,14 @@ function VacancyDetails({ vacancy, included }: { vacancy: Vacancy; included?: bo
   </div>;
 }
 
-export function VacancyTable({ data, busy, disabled, changeParticipation, startExtraction }: {
+export function VacancyTable({ data, busy, disabled, changeParticipation, startExtraction, exportWorkspace }: {
   data: Demand; busy: boolean; disabled: boolean;
   changeParticipation?: (keys: string[], included: boolean) => void;
   startExtraction?: (keys: string[]) => void;
+  exportWorkspace?: FrequencyExportWorkspace;
 }) {
   const point = data.mode === 'point';
-  const selectable = !point && Boolean(changeParticipation || startExtraction);
+  const selectable = !point && Boolean(changeParticipation || startExtraction || exportWorkspace);
   const compact = useCompact();
   const [query, setQuery] = useState('');
   const [participation, setParticipation] = useState('');
@@ -71,6 +73,7 @@ export function VacancyTable({ data, busy, disabled, changeParticipation, startE
   const [selection, setSelection] = useState(emptySelection);
   const [openKey, setOpenKey] = useState<string>();
   const [confirmation, setConfirmation] = useState<{ included: boolean; keys: string[] }>();
+  const [exportSelection, setExportSelection] = useState<{ workspace: FrequencyExportWorkspace; keys: string[] }>();
   const vacancies = useMemo(() => new Map(data.vacancies.map(vacancy => [vacancy.key, vacancy])), [data.vacancies]);
   const excluded = useMemo(() => new Set(data.excluded_vacancies), [data.excluded_vacancies]);
   const openVacancy = openKey ? vacancies.get(openKey) : undefined;
@@ -118,7 +121,8 @@ export function VacancyTable({ data, busy, disabled, changeParticipation, startE
     return matches;
   }, [data.vacancies, excluded, normalized, participation, extraction, publication, sort]);
   const selectedCount = selection.ids.size;
-  const extractionKeys = [...selection.ids].map(String).filter(key => vacancies.get(key)?.source === 'clickhouse');
+  const selectedKeys = [...selection.ids].map(String).filter(key => vacancies.has(key));
+  const extractionKeys = selectedKeys.filter(key => vacancies.get(key)?.source === 'clickhouse');
 
   function updateFilter(setter: (value: string) => void, value: string) {
     setter(value);
@@ -126,8 +130,7 @@ export function VacancyTable({ data, busy, disabled, changeParticipation, startE
   }
 
   function beginChange(included: boolean) {
-    const keys = [...selection.ids].map(String).filter(key => vacancies.has(key));
-    if (keys.length) setConfirmation({ included, keys });
+    if (selectedKeys.length) setConfirmation({ included, keys: selectedKeys });
   }
 
   return <>
@@ -154,6 +157,8 @@ export function VacancyTable({ data, busy, disabled, changeParticipation, startE
     </div>}
     {selectable && data.vacancies.length > 0 && <div className="ui-table-toolbar">
       <span role="status">Выбрано вакансий: {selectedCount}</span>
+      {exportWorkspace && <ActionButton size="small" disabled={disabled || !selectedKeys.length}
+        onClick={() => setExportSelection({ workspace: exportWorkspace, keys: selectedKeys })}>Экспорт частот</ActionButton>}
       {startExtraction && <ActionButton size="small" disabled={disabled || !extractionKeys.length}
         onClick={() => startExtraction(extractionKeys)}>Запустить извлечение</ActionButton>}
       {changeParticipation && <>
@@ -185,5 +190,7 @@ export function VacancyTable({ data, busy, disabled, changeParticipation, startE
       }}>
       Выбрано вакансий: {confirmation.keys.length}. Частоты будут пересчитаны для нового состава.
     </ConfirmAction>}
+    {exportSelection && <FrequencyExportDialog workspace={exportSelection.workspace} keys={exportSelection.keys}
+      onClose={() => setExportSelection(undefined)} />}
   </>;
 }

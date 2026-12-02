@@ -61,6 +61,11 @@ export class DemandError extends Error {
 }
 
 export async function demandRequest<T>(path: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
+  const response = await demandResponse(path, method, body, signal);
+  return response.json();
+}
+
+export async function demandResponse(path: string, method: string, body?: object, signal?: AbortSignal): Promise<Response> {
   const response = await fetch('/api/demand/' + path, {
     method, signal, headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
@@ -69,5 +74,5 @@ export async function demandRequest<T>(path: string, method = 'GET', body?: obje
     const error = await response.json().catch(() => ({}));
     throw new DemandError(error.code, error.message ?? 'Не удалось получить выборку. Повторите действие.');
   }
-  return response.json();
+  return response;
 }

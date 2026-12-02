@@ -47,6 +47,7 @@ export function DemandResults({ data, busy, disabled, changeParticipation, selec
       </div>}
       {participationNotice && <Feedback>{participationNotice}</Feedback>}
       <VacancyTable data={data} busy={busy} disabled={disabled} changeParticipation={changeParticipation}
+        exportWorkspace={extraction}
         startExtraction={extraction ? setExtractionKeys : undefined} />
       {extraction && <ExtractionHistory key={extraction.id} workspace={extraction} latest={latestExtraction} disabled={disabled} />}
       {extraction && extractionKeys && <ExtractionConfirmation workspace={extraction} keys={extractionKeys}

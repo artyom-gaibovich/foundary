@@ -1,14 +1,18 @@
 """Подготовка и сохранение спроса из готовых данных одной вакансии или ниши."""
 
 from dataclasses import asdict, replace
+from datetime import datetime, timezone
 from typing import Protocol
 
 from foundary.common import ApplicationError, checksum, new_id
+from foundary.demand.application.frequency_export import frequency_archive
+from foundary.demand.domain.frequency import TEXT_SOURCES
 from foundary.demand.domain.workspace import MAX_SAMPLE, DemandInput, FrequencyOptions, VacancyFilters, calculate, vacancy_record
 
 
 class SampleReader(Protocol):
     def sample(self, filters: VacancyFilters, *, vacancy_id: str | None = None) -> tuple[list[dict], int]: ...
+    def latest_extractions(self, card_ids: set[int], prompt_id: int | None) -> dict[int, dict]: ...
     def catalog(self) -> dict: ...
     def prompt(self, prompt_id: int) -> dict | None: ...
 
@@ -132,6 +136,29 @@ class DemandWorkspaces:
         data.update(excluded_vacancies=sorted(excluded),
                     **calculate(data["vacancies"], excluded, set(data["deselected_terms"]), options))
         return self.store.write(workspace_id, revision, data)
+
+    def preview_frequency_export(self, workspace_id, revision, keys, sections, prompt_id):
+        _, rows, extractions = self._frequency_export_input(workspace_id, revision, keys, sections, prompt_id)
+        return {"covered": len(extractions), "total": len(rows)}
+
+    def export_frequency(self, workspace_id, revision, keys, sections, prompt_id):
+        options, rows, extractions = self._frequency_export_input(workspace_id, revision, keys, sections, prompt_id)
+        prefix = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_vacancy-frequency"
+        archive = frequency_archive(prefix, sections, rows, extractions, options)
+        return f"{prefix}.zip", archive
+
+    def _frequency_export_input(self, workspace_id, revision, keys, sections, prompt_id):
+        data = self._revision(workspace_id, revision)["body"]
+        selected = set(keys)
+        rows = [row for row in data["vacancies"] if row["key"] in selected]
+        if len(rows) != len(selected):
+            raise ApplicationError("VACANCY_NOT_FOUND", "Вакансия отсутствует в рабочей выборке.", 404)
+        options = FrequencyOptions(**data["input"]["frequency"])
+        extractions = {}
+        if set(sections).intersection(TEXT_SOURCES):
+            card_ids = {int(row["key"]) for row in rows if row["source"] == "clickhouse"}
+            extractions = self.vacancies.latest_extractions(card_ids, prompt_id)
+        return options, rows, extractions
 
     def select(self, workspace_id, revision, term, selected):
         data = self._revision(workspace_id, revision)["body"]
