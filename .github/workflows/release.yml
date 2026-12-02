@@ -2,6 +2,10 @@ name: Foundary Release
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/release.yml
     tags:
       - 'v*'
 
@@ -16,17 +20,30 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Проверить версию и коммит
+      - name: Выбрать и проверить тег
+        id: candidate
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          PUSH_REF: ${{ github.ref }}
         run: |
-          python3 tools/release/version.py --expect "${RELEASE_TAG#v}"
-          git merge-base --is-ancestor HEAD origin/main
-          test "$(git cat-file -t "refs/tags/$RELEASE_TAG")" = tag
+          if [[ "$PUSH_REF" == refs/heads/main ]]; then
+            tag="v$(python3 tools/release/version.py)"
+            if [[ "$(git cat-file -t "refs/tags/$tag" 2>/dev/null)" != tag ]]; then
+              exit 0
+            fi
+          else
+            tag="${PUSH_REF#refs/tags/}"
+            test "$(git cat-file -t "refs/tags/$tag")" = tag
+          fi
+          commit="$(git rev-parse "refs/tags/$tag^{commit}")"
+          git merge-base --is-ancestor "$commit" origin/main
+          git switch --detach "$commit"
+          python3 tools/release/version.py --expect "${tag#v}"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
       - name: Опубликовать релиз
+        if: steps.candidate.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ steps.candidate.outputs.tag }}
         run: |
           if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
             exit 0
