@@ -41,7 +41,9 @@ export type DemandInput = {
 export type SelectionSummary = { selection_id: string; name: string; revision: number; auto_extract?: boolean };
 export type Selection = SelectionSummary & { body: DemandInput & { auto_extract?: boolean } };
 export type PromptSummary = { id: number; name: string | null; model: string | null };
-export type Prompt = PromptSummary & { prompt_text: string };
+export type Prompt = PromptSummary & { prompt_text: string; revision: string; deleted: boolean };
+export type PromptDetail = Prompt & { affected_selections: Pick<SelectionSummary, 'selection_id' | 'name' | 'auto_extract'>[] };
+export const promptLabel = (id: number, name: string | null) => name || `Промпт №${id}`;
 export type Catalog = { collection_queries: string[]; prompts: PromptSummary[]; max_sample: number };
 export type Demand = {
   mode: 'niche' | 'point'; matched_count: number; included_count: number;

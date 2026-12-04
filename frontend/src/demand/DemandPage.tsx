@@ -1,8 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
 import { useResource } from '../resumes/model';
 import { ActionButton, Feedback, FormField, SelectField } from '../ui/controls';
 import { DemandFilters } from './DemandFilters';
 import { DemandResults } from './DemandResults';
+import { ExtractionPrompts } from './ExtractionPrompts';
 import { DemandError, demandRequest, initial, type Catalog, type DemandInput, type Form, type Selection,
   type SelectionSummary, type Snapshot, type SnapshotSummary, type Workspace } from './model';
 import './demand.css';
@@ -37,6 +40,9 @@ function hasConflict(error: unknown) {
 
 export function DemandPage() {
   const [link] = useState(() => new URLSearchParams(location.search));
+  const [tab, setTab] = useState<'selections' | 'prompts'>('selections');
+  const tabId = useId();
+  const promptsTab = useRef<HTMLDivElement>(null);
   const workspaceId = link.get('workspace');
   const snapshotId = link.get('snapshot');
   const selectionId = link.get('selection');
@@ -56,7 +62,7 @@ export function DemandPage() {
   const [catalogRevision, refreshCatalog] = useState(0);
   const [listRevision, refreshList] = useState(0);
   const [snapshotRevision, refreshSnapshots] = useState(0);
-  const catalog = useResource<Catalog>(!snapshotId && (form.source === 'niche' || form.source === 'id')
+  const catalog = useResource<Catalog>(!snapshotId && (tab === 'prompts' || form.source === 'niche' || form.source === 'id')
     ? '/api/demand/catalog' : undefined, catalogRevision);
   const selectionList = useResource<{ selections: SelectionSummary[] }>(
     !snapshotId && form.source === 'niche' ? '/api/demand/selections' : undefined, listRevision);
@@ -68,8 +74,29 @@ export function DemandPage() {
   const unsavedSelection = Boolean(selection && (dirty || name.trim() !== selection.name || autoExtract !== Boolean(selection.body.auto_extract)));
   const outdatedCalculation = Boolean(selection && workspace && workspace.body.selection?.revision !== selection.revision);
   const conflict = hasConflict(error);
-  const canSaveSettings = !busy && !conflict && Boolean(name.trim()) && (!autoExtract || form.prompt_id !== null)
+  const activePrompt = catalog.value?.prompts.some(prompt => prompt.id === form.prompt_id);
+  const canSaveSettings = !busy && !conflict && Boolean(name.trim()) && (!autoExtract || Boolean(activePrompt))
     && !(linked.loading && !linked.value);
+
+  function reloadCatalog() {
+    refreshCatalog(current => current + 1);
+  }
+
+  function openPrompts() {
+    setTab('prompts');
+    window.requestAnimationFrame(() => promptsTab.current?.focus());
+  }
+
+  function promptChanged(deleted?: number) {
+    reloadCatalog();
+    if (deleted === undefined) return;
+    refreshList(value => value + 1);
+    if (form.prompt_id === deleted) setAutoExtract(false);
+    if (selection?.body.filters.prompt_id === deleted) {
+      void demandRequest<Selection>('selections/' + selection.selection_id)
+        .then(setSelection).catch(setError);
+    }
+  }
 
   function showSelection(result: Awaited<ReturnType<typeof loadSelection>>) {
     setSelection(result.selection);
@@ -252,6 +279,7 @@ export function DemandPage() {
       document.querySelector('.demand-filters')?.scrollIntoView({ block: 'start' });
     },
     showConflict: setError,
+    openPrompts,
   } : undefined;
   const canFreeze = workspace && workspace.body.included_count > 0
     && Object.values(workspace.body.field_counts).some(field => field.filled);
@@ -263,11 +291,22 @@ export function DemandPage() {
       {snapshot && <><a href={'?workspace=' + snapshot.workspace_id}>К рабочей выборке</a>
         <a href={'/adaptation?demand=' + snapshot.snapshot_id}>К плану адаптации</a></>}
     </header>
+    {!snapshotId && <>
+      <Tabs value={tab} onChange={(_, value) => setTab(value)} aria-label="Раздел вакансий и выборок" className="demand-tabs">
+        <Tab value="selections" label="Выборки" id={`${tabId}-selections`} aria-controls={`${tabId}-selections-panel`} />
+        <Tab value="prompts" label="Промпты извлечения" ref={promptsTab} id={`${tabId}-prompts`} aria-controls={`${tabId}-prompts-panel`} />
+      </Tabs>
+      <div role="tabpanel" id={`${tabId}-prompts-panel`} aria-labelledby={`${tabId}-prompts`} hidden={tab !== 'prompts'}>
+        <ExtractionPrompts catalog={catalog} reloadCatalog={reloadCatalog} onChanged={promptChanged} />
+      </div>
+    </>}
+    <div role={snapshotId ? undefined : 'tabpanel'} id={`${tabId}-selections-panel`} aria-labelledby={snapshotId ? undefined : `${tabId}-selections`}
+      hidden={!snapshotId && tab !== 'selections'}>
     {form.source === 'niche' && form.collection_run_id && <p className="notice">Выборка по карточкам <a
       href={'/vacancy-collection?run=' + form.collection_run_id}>запуска сбора</a>.</p>}
     {!snapshotId && <DemandFilters form={form} update={update} loading={busy} submit={submit}
       submitDisabled={conflict || (unsavedSelection && !canSaveSettings)} saveBeforeCalculation={unsavedSelection} catalog={catalog.value}
-      catalogStatus={catalog.error && <Feedback error retry={() => refreshCatalog(current => current + 1)}>{catalog.error}</Feedback>}
+      catalogStatus={catalog.error && <Feedback error retry={reloadCatalog}>{catalog.error}</Feedback>}
       settings={<section className="demand-settings" aria-labelledby="demand-settings-heading">
         <h3 id="demand-settings-heading">Настройки отбора</h3>
         {!!linked.value?.subscriptions.length && <div className="demand-subscription-note">
@@ -301,7 +340,7 @@ export function DemandPage() {
         </div>
         <label className="checkbox"><input type="checkbox" checked={autoExtract}
           onChange={event => setAutoExtract(event.target.checked)} />Авторазбор при сборе вакансий</label>
-        {autoExtract && form.prompt_id === null && <p className="muted">Выберите промпт для авторазбора.</p>}
+        {autoExtract && !activePrompt && <p className="muted">Выберите действующий промпт для авторазбора.</p>}
         {selectionList.error && <Feedback error retry={() => refreshList(current => current + 1)}>{selectionList.error}</Feedback>}
       </section>} />}
     {busy && <p className="notice" role="status">Загружаем данные…</p>}
@@ -334,5 +373,6 @@ export function DemandPage() {
         </a>
       </li>)}</ul>
     </details>}
+    </div>
   </div>;
 }

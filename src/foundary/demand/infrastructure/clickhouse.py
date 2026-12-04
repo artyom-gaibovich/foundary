@@ -131,7 +131,10 @@ class ClickHouseVacancyReader:
                    p.name AS prompt_name
             FROM sample AS v
             LEFT JOIN extracts AS e ON e.vacancy_id = v.id
-            LEFT ANY JOIN hh.prompts AS p ON p.id = e.item.2
+            LEFT ANY JOIN (
+                SELECT id, name, model FROM hh.prompts WHERE type = 'extract'
+                ORDER BY id, created_at DESC LIMIT 1 BY id
+            ) AS p ON p.id = e.item.2
             ORDER BY v.published_at DESC NULLS LAST, v.id DESC
         """
         return list(client.query(query, parameters=parameters).named_results())
@@ -180,6 +183,11 @@ class ClickHouseVacancyReader:
                 ORDER BY created_at DESC LIMIT 1
             """, parameters={"id": prompt_id}).named_results(), None)
             return {**row, "created_at": utc_iso(row["created_at"])} if row is not None else None
+
+    def prompt_id_exists(self, prompt_id):
+        with demand_client() as client:
+            return bool(client.query("SELECT 1 FROM hh.prompts WHERE id = {id:UInt32} LIMIT 1",
+                                     parameters={"id": prompt_id}).result_rows)
 
     @staticmethod
     def _map(row):

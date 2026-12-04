@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import Stack from '@mui/material/Stack';
+import { useEffect, useId, useRef, useState } from 'react';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import { useResource } from '../resumes/model';
-import { ActionButton, ConfirmAction, DetailPanel, Feedback, SelectField, StatusBadge } from '../ui/controls';
-import { DemandError, demandRequest, type PromptSummary } from './model';
+import { ActionButton, DetailPanel, Feedback, SelectField, StatusBadge } from '../ui/controls';
+import { DemandError, demandRequest, promptLabel, type Prompt, type PromptSummary } from './model';
 
 export type ExtractionWorkspace = {
   id: string;
@@ -11,6 +14,7 @@ export type ExtractionWorkspace = {
   recalculate: () => void;
   choosePrompt: (id: number) => void;
   showConflict: (error: DemandError) => void;
+  openPrompts: () => void;
 };
 
 type Connection = { connection_id: string; name: string; model: string; adapter_type: string };
@@ -27,7 +31,6 @@ type Item = {
 
 const runLabels = { queued: 'В очереди', running: 'Выполняется', succeeded: 'Завершено', failed: 'С ошибкой' };
 const itemLabels = { queued: 'Ожидает обработки', succeeded: 'Извлечение сохранено', failed: 'Ошибка', superseded: 'Доступно более новое извлечение' };
-const promptLabel = (id: number, name: string | null) => name || `Промпт №${id}`;
 const extractionPath = (workspaceId: string) => `workspaces/${workspaceId}/extractions`;
 const active = (run: Run) => run.state === 'queued' || run.state === 'running';
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Повторите действие.';
@@ -39,19 +42,27 @@ export function ExtractionConfirmation({ workspace, keys, onClose, onStarted }: 
   const [connection, setConnection] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [preview, showPreview] = useState(false);
   const [revision, retryOptions] = useState(0);
+  const dialogId = useId();
   const request = useRef<{ key: string; id: string }>();
   const catalog = useResource<{ prompts: PromptSummary[] }>('/api/demand/catalog', revision);
-  const connections = useResource<{ connections: Connection[] }>('/api/connections', revision);
+  const connections = useResource<{ connections: Connection[]; vault?: { available: boolean } }>('/api/connections', revision);
   const models = connections.value?.connections.filter(model => model.adapter_type === 'openai_compatible_chat') ?? [];
+  const vaultLocked = connections.value?.vault?.available === false;
   const prompts = catalog.value?.prompts ?? [];
   const chosenPrompt = prompts.some(value => value.id === prompt) ? prompt : '';
-  const chosenConnection = connection || (models.length === 1 ? models[0].connection_id : '');
-  const loadError = catalog.error || connections.error;
+  const detail = useResource<Prompt>(chosenPrompt ? `/api/demand/extraction-prompts/${chosenPrompt}` : undefined, revision);
+  const chosenConnection = models.some(model => model.connection_id === connection) ? connection
+    : models.length === 1 ? models[0].connection_id : '';
+  const loading = catalog.loading || connections.loading || detail.loading;
+  const loadError = catalog.error || connections.error || detail.error;
+  const ready = !loading && !loadError && !vaultLocked && chosenPrompt && chosenConnection && detail.value?.revision && !detail.value.deleted;
 
   async function start() {
-    if (pending || !chosenPrompt || !chosenConnection) return;
-    const body = { revision: workspace.revision, vacancy_keys: keys, prompt_id: chosenPrompt, connection_id: chosenConnection };
+    if (pending || !ready || !detail.value) return;
+    const body = { revision: workspace.revision, vacancy_keys: keys, prompt_id: chosenPrompt,
+      prompt_revision: detail.value.revision, connection_id: chosenConnection };
     const key = JSON.stringify(body);
     const id = request.current?.key === key ? request.current.id : crypto.randomUUID();
     request.current = { key, id };
@@ -61,35 +72,89 @@ export function ExtractionConfirmation({ workspace, keys, onClose, onStarted }: 
       const run = await demandRequest<{ run_id: string }>(extractionPath(workspace.id), 'POST', { ...body, run_id: id });
       onStarted(run.run_id);
     } catch (failure) {
-      if (failure instanceof DemandError && ['DEMAND_REVISION_CONFLICT', 'DEMAND_SELECTION_CONFLICT'].includes(failure.code)) {
-        workspace.showConflict(failure);
-        onClose();
-      } else setError(errorMessage(failure));
+      if (failure instanceof DemandError) {
+        if (['DEMAND_REVISION_CONFLICT', 'DEMAND_SELECTION_CONFLICT'].includes(failure.code)) {
+          workspace.showConflict(failure);
+          onClose();
+          return;
+        }
+        if (failure.code === 'DEMAND_PROMPT_CONFLICT') {
+          showPreview(true);
+          retryOptions(value => value + 1);
+          setError('Промпт изменился. Проверьте актуальный текст и подтвердите запуск ещё раз.');
+          return;
+        }
+        if (failure.code === 'DEMAND_PROMPT_UNAVAILABLE') {
+          setPrompt('');
+          showPreview(false);
+          retryOptions(value => value + 1);
+        }
+      }
+      setError(errorMessage(failure));
     } finally {
       setPending(false);
     }
   }
 
-  return <ConfirmAction title="Извлечение из вакансий" label="Запустить извлечение" onClose={onClose}
-    onConfirm={() => void start()} pending={pending} confirmDisabled={Boolean(loadError) || !chosenPrompt || !chosenConnection}>
-    <Stack spacing={2}>
-      <p>Выбрано вакансий: {keys.length}</p>
-      <SelectField fullWidth label="Промпт извлечения" value={chosenPrompt} disabled={pending || catalog.loading}
-        onChange={event => setPrompt(event.target.value ? Number(event.target.value) : '')}>
-        <option value="">Выберите промпт</option>
-        {prompts.map(value => <option key={value.id} value={value.id}>{promptLabel(value.id, value.name)}</option>)}
-      </SelectField>
-      <SelectField fullWidth label="Подключение модели" value={chosenConnection} disabled={pending || connections.loading}
-        onChange={event => setConnection(event.target.value)}>
-        <option value="">Выберите подключение</option>
-        {models.map(model => <option key={model.connection_id} value={model.connection_id}>{model.name} · {model.model}</option>)}
-      </SelectField>
-      {catalog.value && !prompts.length && <p>В каталоге пока нет промптов извлечения.</p>}
-      {connections.value && !models.length && <p>Добавьте совместимую модель в <a href="/connections">подключениях</a>.</p>}
-      {loadError && <Feedback error retry={() => retryOptions(value => value + 1)}>{loadError}</Feedback>}
-      {error && <Feedback error>{error}</Feedback>}
-    </Stack>
-  </ConfirmAction>;
+  return <Dialog open fullWidth maxWidth="sm" scroll="paper" aria-labelledby={`${dialogId}-title`}
+    aria-describedby={`${dialogId}-selection`} onClose={pending ? undefined : onClose}
+    slotProps={{ paper: { className: 'demand-extraction-dialog' } }}>
+    <DialogTitle component="div" id={`${dialogId}-heading`} className="demand-extraction-heading">
+      <h2 id={`${dialogId}-title`}>Извлечение из вакансий</h2>
+      <p id={`${dialogId}-selection`} className="muted">Выбрано вакансий: {keys.length}</p>
+    </DialogTitle>
+    <DialogContent dividers>
+      <div className="demand-extraction-fields">
+        <div className="demand-prompt">
+          <SelectField fullWidth label="Промпт извлечения" value={chosenPrompt} disabled={pending || catalog.loading || !prompts.length}
+            onChange={event => {
+              setPrompt(event.target.value ? Number(event.target.value) : '');
+              showPreview(false);
+              setError('');
+            }}>
+            <option value="">Выберите промпт</option>
+            {prompts.map(value => <option key={value.id} value={value.id}>
+              {promptLabel(value.id, detail.value?.id === value.id ? detail.value.name : value.name)}
+            </option>)}
+          </SelectField>
+          {chosenPrompt && <ActionButton variant="text" size="small" aria-expanded={preview}
+            aria-controls={preview ? `${dialogId}-preview` : undefined} disabled={pending || detail.loading || !detail.value || detail.value.deleted}
+            onClick={() => showPreview(value => !value)}>{preview ? 'Скрыть текст промпта' : 'Посмотреть текст промпта'}</ActionButton>}
+          {preview && !detail.loading && detail.value && !detail.value.deleted && <div className="demand-prompt-text" id={`${dialogId}-preview`}
+            role="region" aria-label="Текст промпта" tabIndex={0}>
+            {detail.value.prompt_text || 'Сохранённая инструкция отсутствует.'}
+          </div>}
+          {!catalog.loading && !catalog.error && !prompts.length && <>
+            <p className="muted">В каталоге пока нет промптов извлечения.</p>
+            <ActionButton variant="text" size="small" onClick={() => { onClose(); workspace.openPrompts(); }}>
+              Открыть промпты извлечения
+            </ActionButton>
+          </>}
+          {!detail.loading && detail.value?.deleted && <Feedback error retry={() => retryOptions(value => value + 1)}>
+            Промпт удалён. Выберите действующий промпт.
+          </Feedback>}
+        </div>
+        <SelectField fullWidth label="Подключение модели" value={chosenConnection} disabled={pending || connections.loading || !models.length || vaultLocked}
+          onChange={event => setConnection(event.target.value)}>
+          <option value="">Выберите подключение</option>
+          {models.map(model => <option key={model.connection_id} value={model.connection_id}>{model.name} · {model.model}</option>)}
+        </SelectField>
+        {!connections.loading && !connections.error && (vaultLocked || !models.length) && <p className="muted">
+          {vaultLocked ? 'Хранилище ключей недоступно. Проверьте настройки в ' : 'Добавьте совместимую модель в '}
+          <a href="/connections">подключениях</a>.
+        </p>}
+        {loading && <p role="status" className="muted">Загружаем параметры запуска…</p>}
+        {loadError && <Feedback error retry={() => retryOptions(value => value + 1)}>{loadError}</Feedback>}
+        {error && <Feedback error>{error}</Feedback>}
+      </div>
+    </DialogContent>
+    <DialogActions>
+      <ActionButton autoFocus disabled={pending} onClick={onClose}>Отмена</ActionButton>
+      <ActionButton variant="contained" disabled={pending || !ready} onClick={() => void start()}>
+        {pending ? 'Запускаем…' : 'Запустить извлечение'}
+      </ActionButton>
+    </DialogActions>
+  </Dialog>;
 }
 
 function progress(run: Run) {

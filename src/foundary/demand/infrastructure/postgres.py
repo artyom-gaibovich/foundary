@@ -17,8 +17,9 @@ def selection_conflict():
 
 
 class PostgresDemandStore:
-    def __init__(self, db):
+    def __init__(self, db, prompts=None):
         self.db = db
+        self.prompts = prompts
 
     def read(self, workspace_id):
         with self.db.connection() as conn:
@@ -104,6 +105,8 @@ class PostgresDemandStore:
     def save_selection(self, selection_id, name, revision, body):
         try:
             with self.db.connection(write=True) as conn:
+                if self.prompts is not None:
+                    self.prompts.check_selection(conn, selection_id, body["filters"]["prompt_id"], body["auto_extract"])
                 if revision == 0:
                     result = conn.execute("""
                         INSERT INTO demand_selections (selection_id, name, revision, body)

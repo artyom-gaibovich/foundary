@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, new_id
 from foundary.demand.domain.collection import next_collection_at
+from foundary.demand.infrastructure.extraction_prompts import lock_extraction_prompts
 from foundary.runtime_logging import current_correlation_id
 
 WORKER_LOCK = 43600903
@@ -257,14 +258,17 @@ class PostgresCollectionStore:
                 WHERE run_id = %s AND stored ORDER BY card_id
                 """, (run_id,)).fetchall())
 
-    def plan_extractions(self, run_id, directions, tasks):
+    def plan_extractions(self, run_id, prepare):
         with self._connection(write=True) as conn:
+            lock_extraction_prompts(conn, shared=True)
+            directions, tasks = prepare()
             conn.execute("UPDATE vacancy_collection_runs SET directions = %s WHERE run_id = %s", (Jsonb(directions), run_id))
             with conn.cursor() as cursor:
                 cursor.executemany("""
                     INSERT INTO vacancy_collection_extractions (run_id, hh_id, selection_id, digest)
                     VALUES (%s, %s, %s, %s)
                     """, [(run_id, hh_id, selection_id, digest) for hh_id, selection_id, digest in tasks])
+        return directions
 
     def pending_extractions(self, run_id):
         with self._connection() as conn:

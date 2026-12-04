@@ -33,22 +33,38 @@ class DemandStore(Protocol):
 
 
 class DemandWorkspaces:
-    def __init__(self, vacancies: SampleReader, urls: UrlVacancyReader, store: DemandStore):
+    def __init__(self, vacancies: SampleReader, urls: UrlVacancyReader, store: DemandStore, prompts):
         self.vacancies = vacancies
         self.urls = urls
         self.store = store
+        self.prompts = prompts
 
     def read(self, workspace_id):
         return self.store.read(workspace_id)
 
     def catalog(self):
-        return {**self.vacancies.catalog(), "max_sample": MAX_SAMPLE}
+        catalog = self.vacancies.catalog()
+        return {**catalog, "prompts": self.prompts.active_summaries(catalog["prompts"]), "max_sample": MAX_SAMPLE}
 
     def prompt(self, prompt_id):
-        prompt = self.vacancies.prompt(prompt_id)
-        if prompt is None:
-            raise ApplicationError("DEMAND_PROMPT_NOT_FOUND", "Промпт извлечения не найден.", 404)
-        return prompt
+        return self.prompts.prompt(prompt_id)
+
+    def prompt_detail(self, prompt_id):
+        return self.prompts.prompt(prompt_id, with_usage=True)
+
+    def active_prompt(self, prompt_id, revision=None):
+        return self.prompts.active(prompt_id, revision)
+
+    def save_prompt(self, name, prompt_text, prompt_id=None, revision=None):
+        name = name.strip()
+        if not name or not prompt_text.strip() or "\x00" in name or "\x00" in prompt_text:
+            raise ApplicationError("DEMAND_PROMPT_INVALID", "Введите название и текст промпта без нулевых символов.")
+        if prompt_id is None:
+            return self.prompts.create(name, prompt_text)
+        return self.prompts.update(prompt_id, revision, name, prompt_text)
+
+    def delete_prompt(self, prompt_id, revision):
+        self.prompts.delete(prompt_id, revision)
 
     def selections(self):
         return self.store.selections()
@@ -90,6 +106,8 @@ class DemandWorkspaces:
                 sources = ("key_skills", "description") if value.source == "url" else ("description",)
                 value = replace(value, value=rows[0]["url"] or value.value,
                                 frequency=replace(value.frequency, sources=sources))
+
+        self.prompts.describe_extractions(rows)
 
         current_keys = {row["key"] for row in rows}
         excluded = sorted(current_keys.intersection(old.get("excluded_vacancies", []))) if value.source == "niche" else []

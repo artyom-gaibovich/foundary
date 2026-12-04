@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from psycopg.types.json import Jsonb
 
 from foundary.common import ApplicationError, new_id
+from foundary.demand.infrastructure.extraction_prompts import lock_extraction_prompts
 from foundary.demand.infrastructure.postgres import conflict, selection_conflict
 from foundary.runtime_logging import current_correlation_id
 
@@ -42,12 +43,14 @@ class PostgresManualExtractionStore:
             raise ApplicationError("DEMAND_EXTRACTION_REQUEST_CONFLICT", "Это подтверждение уже относится к другому запуску.", 409)
         return row
 
-    def enqueue(self, run_id, workspace_id, revision, selection, digest, prompt, connection, items):
+    def enqueue(self, run_id, workspace_id, revision, digest, prepare):
         with self.db.connection(write=True) as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"vacancy-extraction-run:{run_id}",))
             previous = self._confirmed(conn, run_id, digest)
             if previous is not None:
                 return previous, False
+            lock_extraction_prompts(conn, shared=True)
+            selection, prompt, connection, items = prepare()
             # Порядок блокировок совпадает с пересчётом именованной выборки.
             if selection:
                 current = conn.execute("""

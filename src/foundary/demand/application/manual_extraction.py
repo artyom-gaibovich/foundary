@@ -14,13 +14,25 @@ class ManualExtraction:
         self.freeze_connection = freeze_connection
         self.store = store
 
-    def start(self, workspace_id, revision, keys, prompt_id, connection_id, run_id):
+    def start(self, workspace_id, revision, keys, prompt_id, connection_id, run_id, *, prompt_revision=None):
         keys = sorted(set(keys))
-        digest = checksum([workspace_id, revision, keys, prompt_id, connection_id])
+        request = [workspace_id, revision, keys, prompt_id, connection_id]
+        if prompt_revision is not None:
+            request.append(prompt_revision)
+        digest = checksum(request)
         previous = self.store.confirmed(run_id, digest)
         if previous is not None:
             return previous
 
+        def prepare():
+            return self._prepare(workspace_id, revision, keys, prompt_id, prompt_revision, connection_id)
+
+        run, created = self.store.enqueue(run_id, workspace_id, revision, digest, prepare)
+        if created:
+            write_event("operation.queued", level="INFO", outcome="queued", stage=STAGE, **run)
+        return run
+
+    def _prepare(self, workspace_id, revision, keys, prompt_id, prompt_revision, connection_id):
         workspace = self.demand.read(workspace_id)
         if workspace["revision"] != revision:
             raise ApplicationError("DEMAND_REVISION_CONFLICT", "Выборка изменилась. Откройте актуальную редакцию.", 409)
@@ -31,20 +43,17 @@ class ManualExtraction:
         if not keys or not catalog_keys.issuperset(keys):
             raise ApplicationError("DEMAND_VACANCY_NOT_FOUND", "В составе выборки есть не все выделенные вакансии.", 409)
         selection = body.get("selection")
+        prompt = self.demand.active_prompt(prompt_id, prompt_revision)
         if selection and self.demand.selection(selection["id"])["revision"] != selection["revision"]:
             raise ApplicationError("DEMAND_SELECTION_CONFLICT", "Настройки отбора изменились. Пересчитайте выборку.", 409)
 
-        prompt = self.demand.prompt(prompt_id)
         connection = self.freeze_connection(connection_id)
         card_ids = {int(key) for key in keys}
         cards = self.read_cards(card_ids)
         if cards.keys() != card_ids:
             raise ApplicationError("DEMAND_VACANCY_NOT_FOUND", "Часть выбранных вакансий недоступна в каталоге.", 409)
         items = [(card_id, card, extraction_digest(card, prompt, connection)) for card_id, card in sorted(cards.items())]
-        run, created = self.store.enqueue(run_id, workspace_id, revision, selection, digest, prompt, connection, items)
-        if created:
-            write_event("operation.queued", level="INFO", outcome="queued", stage=STAGE, **run)
-        return run
+        return selection, prompt, connection, items
 
     def runs(self, workspace_id, limit, offset):
         return self.store.runs(workspace_id, limit, offset)

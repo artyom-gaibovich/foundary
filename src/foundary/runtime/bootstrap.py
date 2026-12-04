@@ -69,6 +69,7 @@ from foundary.demand.infrastructure.manual_extraction import PostgresManualExtra
 from foundary.demand.application.vacancies import ReadVacanciesUseCase
 from foundary.demand.application.workspaces import DemandWorkspaces
 from foundary.demand.infrastructure.clickhouse import ClickHouseVacancyReader
+from foundary.demand.infrastructure.extraction_prompts import PostgresExtractionPrompts
 from foundary.demand.infrastructure.hh import HhVacancyReader
 from foundary.demand.infrastructure.postgres import PostgresDemandStore
 from foundary.employer.application.follow_up import SaveLetterUseCase, StartFollowUpUseCase
@@ -173,8 +174,8 @@ def collection_connection(reader, connection_id):
 def build_collection_worker(db):
     connections, _, provider = build_provider(db)
     store = PostgresCollectionStore(db)
-    demand = DemandWorkspaces(ClickHouseVacancyReader(), HhVacancyReader(), PostgresDemandStore(db))
-    extraction = DirectionExtraction(store, demand.selection, demand.prompt,
+    demand = build_demand(db, ClickHouseVacancyReader())
+    extraction = DirectionExtraction(store, demand.selection, demand.active_prompt,
                                      partial(collection_connection, connections), provider.generate)
     source = HhCollectionSource(os.environ.get("FOUNDARY_HH_SESSION_FILE", "secrets/admin-runtime/hh_session.json"))
     return VacancyCollectionWorker(store, source, ClickHouseCollectionCatalog(), extraction)
@@ -192,6 +193,11 @@ def build_match_worker(db):
         MatchStore(db), PostgresVersionReader(db).get, PostgresDemandStore(db).selection,
         partial(collection_connection, connections), provider.generate, WebPush.from_environment(),
     )
+
+
+def build_demand(db, vacancies):
+    prompts = PostgresExtractionPrompts(db, vacancies)
+    return DemandWorkspaces(vacancies, HhVacancyReader(), PostgresDemandStore(db, prompts), prompts)
 
 
 def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
@@ -212,7 +218,7 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
     version_writer = PostgresVersionWriter(db)
     collection = PostgresCollectionStore(db)
     vacancies = ClickHouseVacancyReader(collection.sample_card_ids)
-    demand = DemandWorkspaces(vacancies, HhVacancyReader(), PostgresDemandStore(db))
+    demand = build_demand(db, vacancies)
     follow_up_reader = PostgresFollowUpReader(db)
 
     def extraction_connection(connection_id):

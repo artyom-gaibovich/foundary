@@ -56,7 +56,8 @@ def parse_extraction(raw):
 
 
 def extraction_digest(card, prompt, connection):
-    return checksum({"vacancy": vacancy_text(card), "prompt": prompt, "connection": connection,
+    prompt_input = {key: value for key, value in prompt.items() if key != "revision"}
+    return checksum({"vacancy": vacancy_text(card), "prompt": prompt_input, "connection": connection,
                      "instruction": SYSTEM_INSTRUCTIONS})
 
 
@@ -107,15 +108,14 @@ class DirectionExtraction:
                 if matches(card, filters, settings["query"], now):
                     digest = extraction_digest(card, prompt, connection)
                     tasks.append((hh_id, selection_id, digest))
-        self.store.plan_extractions(run["run_id"], directions, tasks)
-        return directions
+        return directions, tasks
 
     def run(self, run, catalog):
         run_id = run["run_id"]
         cards = self.store.cards(run_id)
         directions = run["directions"]
         if directions is None:
-            directions = self._plan(run, cards)
+            directions = self.store.plan_extractions(run_id, lambda: self._plan(run, cards))
         by_id = {item["selection_id"]: item for item in directions}
         for task in self.store.pending_extractions(run_id):
             direction = by_id[str(task["selection_id"])]

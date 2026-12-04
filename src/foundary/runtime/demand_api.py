@@ -83,6 +83,16 @@ class UpdateSelectionBody(SelectionBody):
     revision: int = Field(ge=1)
 
 
+class PromptBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1)
+    prompt_text: str = Field(min_length=1)
+
+
+class UpdatePromptBody(PromptBody):
+    revision: str = Field(min_length=1, max_length=64)
+
+
 class SelectionSampleBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     selection_revision: int = Field(ge=1)
@@ -118,6 +128,7 @@ class ExtractionStart(RevisionBody):
         min_length=1, max_length=MAX_SAMPLE,
     )
     prompt_id: int = Field(ge=1, le=4294967295)
+    prompt_revision: str | None = Field(default=None, min_length=1, max_length=64)
     connection_id: UUID
 
 
@@ -135,7 +146,20 @@ def demand_routes(services):
 
     @router.get("/extraction-prompts/{prompt_id}")
     def extraction_prompt(prompt_id: Annotated[int, Path(ge=1, le=4294967295)]):
-        return services.demand.prompt(prompt_id)
+        return services.demand.prompt_detail(prompt_id)
+
+    @router.post("/extraction-prompts", status_code=201)
+    def create_prompt(body: PromptBody):
+        return services.demand.save_prompt(body.name, body.prompt_text)
+
+    @router.put("/extraction-prompts/{prompt_id}")
+    def update_prompt(prompt_id: Annotated[int, Path(ge=1, le=4294967295)], body: UpdatePromptBody):
+        return services.demand.save_prompt(body.name, body.prompt_text, prompt_id, body.revision)
+
+    @router.delete("/extraction-prompts/{prompt_id}", status_code=204)
+    def delete_prompt(prompt_id: Annotated[int, Path(ge=1, le=4294967295)],
+                      revision: Annotated[str | None, Query(min_length=1, max_length=64)] = None):
+        services.demand.delete_prompt(prompt_id, revision)
 
     @router.get("/selections")
     def selections():
@@ -207,6 +231,7 @@ def demand_routes(services):
     def start_extraction(workspace_id: UUID, body: ExtractionStart):
         return services.manual_extraction.start(
             str(workspace_id), body.revision, body.vacancy_keys, body.prompt_id, str(body.connection_id), str(body.run_id),
+            prompt_revision=body.prompt_revision,
         )
 
     @router.get("/workspaces/{workspace_id}/extractions")
