@@ -57,7 +57,7 @@ def test_approved_direction_flows_through_import_adaptation_and_export(db, tmp_p
     body(client.post(operation_path + "/decisions", json=adaptation_decision(pending, "approve")))
     generation = deepcopy(pending["stages"][0]["input"]["plan"]["generation_document"])
     findings = [{"rule_id": "CR-006", "status": "pass", "message": "Отражён подтверждённый опыт."}] if example == 0 else []
-    replies.append({"document": generation, "changes": [], "findings": findings})
+    replies.append({"edits": [], "findings": findings})
     assert worker.run_one()
     accepted = body(client.get(operation_path))
     assert not accepted["acceptance"]
