@@ -18,6 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          # Checkout по тегу может заменить объект аннотированного тега его коммитом.
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
       - name: Выбрать и проверить тег
@@ -26,6 +28,7 @@ jobs:
           PUSH_REF: ${{ github.ref }}
         run: |
           if [[ "$PUSH_REF" == refs/heads/main ]]; then
+            git switch --detach "$GITHUB_SHA"
             tag="v$(python3 tools/release/version.py)"
             if [[ "$(git cat-file -t "refs/tags/$tag" 2>/dev/null)" != tag ]]; then
               exit 0
@@ -35,6 +38,9 @@ jobs:
             test "$(git cat-file -t "refs/tags/$tag")" = tag
           fi
           commit="$(git rev-parse "refs/tags/$tag^{commit}")"
+          if [[ "$PUSH_REF" == refs/tags/* ]]; then
+            test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          fi
           git merge-base --is-ancestor "$commit" origin/main
           git switch --detach "$commit"
           python3 tools/release/version.py --expect "${tag#v}"
