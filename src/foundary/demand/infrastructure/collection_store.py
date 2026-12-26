@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from foundary.common import ApplicationError, new_id
 from foundary.demand.domain.collection import next_collection_at
 from foundary.demand.infrastructure.extraction_prompts import lock_extraction_prompts
-from foundary.runtime_logging import current_correlation_id
+from foundary.runtime_logging import current_correlation_id, write_event
 
 WORKER_LOCK = 43600903
 COUNTS = """
@@ -20,7 +20,12 @@ COUNTS = """
 """
 
 
-class PostgresCollectionStore:
+class CollectionQueue:
+    """Общая очередь. Имена таблиц и ключ блокировки задаёт только класс хранилища."""
+
+    queue: str
+    worker_key: int
+
     def __init__(self, db):
         self.db = db
         self._worker_session = ContextVar("collection_worker_session", default=None)
@@ -36,6 +41,114 @@ class PostgresCollectionStore:
                 if write:
                     self.db.write_barrier(session)
                 yield session
+
+    def save_job(self, name, settings, clock, zone, enabled, *, job_id=None, revision=0):
+        with self._connection(write=True) as conn:
+            now = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
+            next_at = next_collection_at(now, clock, zone) if enabled else None
+            if job_id is None:
+                return conn.execute(f"""
+                    INSERT INTO {self.queue}_jobs (job_id, name, settings, local_time, timezone, enabled, next_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *
+                    """, (new_id(), name, Jsonb(settings), clock, zone, enabled, next_at)).fetchone()
+            row = conn.execute(f"""
+                UPDATE {self.queue}_jobs
+                SET name = %s, settings = %s, local_time = %s, timezone = %s, enabled = %s,
+                    next_at = CASE WHEN (local_time, timezone, enabled) = (%s, %s, %s) THEN next_at ELSE %s END,
+                    revision = revision + 1
+                WHERE job_id = %s AND revision = %s RETURNING *
+                """, (name, Jsonb(settings), clock, zone, enabled, clock, zone, enabled, next_at, job_id, revision)).fetchone()
+            if row is None:
+                raise ApplicationError("COLLECTION_JOB_CONFLICT", "Задание изменилось. Обновите список.", 409)
+            return row
+
+    def enqueue(self, *, job_id=None, settings=None):
+        with self._connection(write=True) as conn:
+            if job_id is None:
+                row = self._enqueue(conn, None, "Разовый сбор", settings, "once")
+            else:
+                job = conn.execute(f"SELECT * FROM {self.queue}_jobs WHERE job_id = %s FOR UPDATE", (job_id,)).fetchone()
+                if job is None:
+                    raise ApplicationError("COLLECTION_JOB_NOT_FOUND", "Задание сбора не найдено.", 404)
+                row = self._enqueue(conn, job_id, job["name"], job["settings"], "manual")
+
+        self._queued(row)
+        return row
+
+    def _queued(self, row):
+        request_id = current_correlation_id()
+        write_event("operation.queued", level="INFO", outcome="queued", stage=self.queue,
+                    request_correlation_id=request_id if str(row["correlation_id"]) != request_id else None, **row)
+
+    def _enqueue(self, conn, job_id, name, settings, trigger):
+        correlation = (current_correlation_id() if trigger != "scheduled" else None) or new_id()
+        row = conn.execute(f"""
+            INSERT INTO {self.queue}_runs (run_id, job_id, name, trigger, correlation_id, settings)
+            VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING run_id, correlation_id
+            """, (new_id(), job_id, name, trigger, correlation, Jsonb(settings))).fetchone()
+        if row is None and trigger != "scheduled":
+            raise ApplicationError("COLLECTION_ALREADY_ACTIVE", "Для задания уже есть активный запуск.", 409)
+        return row
+
+    @contextmanager
+    def _retry_connection(self, run_id):
+        with self._connection(write=True) as conn:
+            row = conn.execute(f"SELECT job_id FROM {self.queue}_runs WHERE run_id = %s", (run_id,)).fetchone()
+            if row is None:
+                raise ApplicationError("COLLECTION_RUN_NOT_FOUND", "Запуск сбора не найден.", 404)
+            if row["job_id"]:
+                conn.execute(f"SELECT job_id FROM {self.queue}_jobs WHERE job_id = %s FOR UPDATE", (row["job_id"],))
+                if conn.execute(f"""
+                    SELECT 1 FROM {self.queue}_runs WHERE job_id = %s AND state IN ('queued', 'running')
+                    """, (row["job_id"],)).fetchone():
+                    raise ApplicationError("COLLECTION_ALREADY_ACTIVE", "Для задания уже есть активный запуск.", 409)
+            yield conn
+
+    @contextmanager
+    def worker_lock(self):
+        with self.db.connection() as conn:
+            acquired = conn.execute("SELECT pg_try_advisory_lock(%s) AS acquired", (self.worker_key,)).fetchone()["acquired"]
+            conn.commit()
+            if not acquired:
+                yield False
+                return
+            token = self._worker_session.set(conn)
+            try:
+                yield True
+            finally:
+                self._worker_session.reset(token)
+
+    def claim(self, *, now=None):
+        with self._connection(write=True) as conn:
+            now = now or datetime.now(timezone.utc)
+            due = conn.execute(f"""
+                SELECT * FROM {self.queue}_jobs WHERE enabled AND next_at <= %s
+                ORDER BY next_at, job_id FOR UPDATE
+                """, (now,)).fetchall()
+            queued = []
+            for job in due:
+                row = self._enqueue(conn, job["job_id"], job["name"], job["settings"], "scheduled")
+                if row:
+                    queued.append(row)
+                conn.execute(f"""
+                    UPDATE {self.queue}_jobs SET next_at = %s WHERE job_id = %s
+                    """, (next_collection_at(now, job["local_time"], job["timezone"]), job["job_id"]))
+            run = conn.execute(f"""
+                UPDATE {self.queue}_runs SET state = 'running', attempts = attempts + 1
+                WHERE run_id = (
+                    SELECT run_id FROM {self.queue}_runs WHERE state IN ('queued', 'running')
+                    ORDER BY (state = 'running') DESC, created_at, run_id LIMIT 1 FOR UPDATE
+                ) RETURNING *
+                """).fetchone()
+
+        for row in queued:
+            self._queued(row)
+        return run
+
+
+class PostgresCollectionStore(CollectionQueue):
+    queue = "vacancy_collection"
+    worker_key = WORKER_LOCK
 
     def jobs(self):
         with self._connection() as conn:
@@ -85,57 +198,8 @@ class PostgresCollectionStore:
                 """, (run_id,)).fetchall()
         return row
 
-    def save_job(self, name, settings, clock, zone, enabled, *, job_id=None, revision=0):
-        with self._connection(write=True) as conn:
-            now = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
-            next_at = next_collection_at(now, clock, zone) if enabled else None
-            if job_id is None:
-                return conn.execute("""
-                    INSERT INTO vacancy_collection_jobs (job_id, name, settings, local_time, timezone, enabled, next_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *
-                    """, (new_id(), name, Jsonb(settings), clock, zone, enabled, next_at)).fetchone()
-            row = conn.execute("""
-                UPDATE vacancy_collection_jobs
-                SET name = %s, settings = %s, local_time = %s, timezone = %s, enabled = %s,
-                    next_at = CASE WHEN (local_time, timezone, enabled) = (%s, %s, %s) THEN next_at ELSE %s END,
-                    revision = revision + 1
-                WHERE job_id = %s AND revision = %s RETURNING *
-                """, (name, Jsonb(settings), clock, zone, enabled, clock, zone, enabled, next_at, job_id, revision)).fetchone()
-            if row is None:
-                raise ApplicationError("COLLECTION_JOB_CONFLICT", "Задание изменилось. Обновите список.", 409)
-            return row
-
-    def enqueue(self, *, job_id=None, settings=None):
-        with self._connection(write=True) as conn:
-            if job_id is None:
-                return self._enqueue(conn, None, "Разовый сбор", settings, "once")
-            job = conn.execute("SELECT * FROM vacancy_collection_jobs WHERE job_id = %s FOR UPDATE", (job_id,)).fetchone()
-            if job is None:
-                raise ApplicationError("COLLECTION_JOB_NOT_FOUND", "Задание сбора не найдено.", 404)
-            return self._enqueue(conn, job_id, job["name"], job["settings"], "manual")
-
-    @staticmethod
-    def _enqueue(conn, job_id, name, settings, trigger):
-        correlation = (current_correlation_id() if trigger != "scheduled" else None) or new_id()
-        row = conn.execute("""
-            INSERT INTO vacancy_collection_runs (run_id, job_id, name, trigger, correlation_id, settings)
-            VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING run_id, correlation_id
-            """, (new_id(), job_id, name, trigger, correlation, Jsonb(settings))).fetchone()
-        if row is None and trigger != "scheduled":
-            raise ApplicationError("COLLECTION_ALREADY_ACTIVE", "Для задания уже есть активный запуск.", 409)
-        return row
-
     def retry(self, run_id):
-        with self._connection(write=True) as conn:
-            row = conn.execute("SELECT job_id FROM vacancy_collection_runs WHERE run_id = %s", (run_id,)).fetchone()
-            if row is None:
-                raise ApplicationError("COLLECTION_RUN_NOT_FOUND", "Запуск сбора не найден.", 404)
-            if row["job_id"]:
-                conn.execute("SELECT job_id FROM vacancy_collection_jobs WHERE job_id = %s FOR UPDATE", (row["job_id"],))
-                if conn.execute("""
-                    SELECT 1 FROM vacancy_collection_runs WHERE job_id = %s AND state IN ('queued', 'running')
-                    """, (row["job_id"],)).fetchone():
-                    raise ApplicationError("COLLECTION_ALREADY_ACTIVE", "Для задания уже есть активный запуск.", 409)
+        with self._retry_connection(run_id) as conn:
             result = conn.execute("""
                 UPDATE vacancy_collection_runs
                 SET state = 'queued', error_code = NULL, error_message = NULL, finished_at = NULL,
@@ -150,40 +214,6 @@ class PostgresCollectionStore:
                 WHERE run_id = %s AND state = 'failed'
                 """, (run_id,))
             return result
-
-    @contextmanager
-    def worker_lock(self):
-        with self.db.connection() as conn:
-            acquired = conn.execute("SELECT pg_try_advisory_lock(%s) AS acquired", (WORKER_LOCK,)).fetchone()["acquired"]
-            conn.commit()
-            if not acquired:
-                yield False
-                return
-            token = self._worker_session.set(conn)
-            try:
-                yield True
-            finally:
-                self._worker_session.reset(token)
-
-    def claim(self, *, now=None):
-        with self._connection(write=True) as conn:
-            now = now or datetime.now(timezone.utc)
-            due = conn.execute("""
-                SELECT * FROM vacancy_collection_jobs WHERE enabled AND next_at <= %s
-                ORDER BY next_at, job_id FOR UPDATE
-                """, (now,)).fetchall()
-            for job in due:
-                self._enqueue(conn, job["job_id"], job["name"], job["settings"], "scheduled")
-                conn.execute("""
-                    UPDATE vacancy_collection_jobs SET next_at = %s WHERE job_id = %s
-                    """, (next_collection_at(now, job["local_time"], job["timezone"]), job["job_id"]))
-            return conn.execute("""
-                UPDATE vacancy_collection_runs SET state = 'running', attempts = attempts + 1
-                WHERE run_id = (
-                    SELECT run_id FROM vacancy_collection_runs WHERE state IN ('queued', 'running')
-                    ORDER BY (state = 'running') DESC, created_at, run_id LIMIT 1
-                ) RETURNING *
-                """).fetchone()
 
     def search_result(self, run_id, hh_ids):
         with self._connection(write=True) as conn:

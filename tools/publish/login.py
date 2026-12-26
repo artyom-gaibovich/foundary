@@ -1,26 +1,20 @@
 #!/usr/bin/env python3
 """Интерактивный вход на hh.ru → сохранение сессии (storage_state).
 
-hh не выдаёт API-токен для этого сценария — авторизация держится на cookie-сессии
-браузера. Скрипт открывает НАСТОЯЩИЙ Chrome (headful, с постоянным профилем) на
-странице входа hh и ждёт, пока ты залогинишься РУКАМИ: телефон/email, капча, код —
-всё вводится в самом окне браузера. Как только в куках появляется `hhtoken`, весь
-сеанс (куки + localStorage) сохраняется в `HH_SESSION_FILE` для локальной публикации
-и в каталоге секретов админки для сборщика вакансий.
+Телефон, код и капчу вводят вручную в открывшемся браузере.
 
-Почему вход РУЧНОЙ, а не автоматический. hh закрыт антифродом: если скрипт сам
-заполняет форму в headless-Chromium, hh распознаёт автоматизацию (`navigator.webdriver`,
-CDP, встроенный Chromium, «мгновенный» ввод) и заворачивает капчу — она не проходит,
-сколько ни вводи правильно. Настоящий Chrome + человек за клавиатурой этих сигналов
-не даёт. Логин делается редко — только когда сессия протухла.
+Команда make hh-login сохраняет сессию соискателя в HH_SESSION_FILE.
+После успешного входа она также обновляет сессию сборщика в каталоге админки.
 
-Запуск:
-    make hh-login                      # обёртка над python3 tools/publish/login.py
-    python3 tools/publish/login.py
+Команда make hh-employer-login открывает отдельный профиль. Она сохраняет данные
+hh.ru в secrets/hh_employer_session.json после ухода со страницы входа или капчи,
+когда присутствуют hhtoken и hhrole=employer.
 """
 
 from __future__ import annotations
 
+import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -38,6 +32,9 @@ SESSION_FILE = os.environ.get("HH_SESSION_FILE", DEFAULT_SESSION)
 # Постоянный профиль браузера: между запусками сохраняются куки и «история»,
 # поэтому окно выглядит как обычный возвращающийся браузер, а не свежий бот.
 PROFILE_DIR = os.path.join(ROOT, "secrets", "hh_browser_profile")
+EMPLOYER_PROFILE = Path(ROOT) / "secrets/hh_employer_browser_profile"
+EMPLOYER_SESSION = Path(ROOT) / "secrets/hh_employer_session.json"
+EMPLOYER_RUNTIME = Path(ROOT) / "secrets/hh-employer-runtime"
 _ERROR_SHOT = os.path.join(ROOT, "secrets", "login_error.png")
 # Скрыть флаг автоматизации до загрузки страницы hh.
 _STEALTH = "Object.defineProperty(navigator, 'webdriver', {get: () => undefined});"
@@ -51,27 +48,21 @@ _UA = (
 )
 
 
-def _open_context(p):
-    """Открыть постоянный контекст: сначала настоящий Chrome, иначе встроенный Chromium.
-
-    Настоящий Chrome предпочтителен — у него подлинный UA под реальную ОС, что для
-    антифрода hh выглядит легитимнее встроенного Chromium. UA подменяем только на
-    откате, чтобы не создавать рассинхрон «UA Windows ↔ платформа macOS».
-    """
-    args = ["--disable-blink-features=AutomationControlled", "--start-maximized"]
+def _open_context(p, *, employer=False):
+    """Открыть системный Chrome или встроенный Chromium в профиле выбранной роли."""
+    profile = EMPLOYER_PROFILE if employer else PROFILE_DIR
+    options = dict(headless=False, no_viewport=True, locale="ru-RU", timezone_id="Europe/Moscow")
+    if not employer:
+        options["args"] = ["--disable-blink-features=AutomationControlled", "--start-maximized"]
     try:
-        context = p.chromium.launch_persistent_context(
-            PROFILE_DIR, channel="chrome", headless=False,
-            args=args, no_viewport=True, locale="ru-RU", timezone_id="Europe/Moscow",
-        )
+        context = p.chromium.launch_persistent_context(profile, channel="chrome", **options)
         print("✓ Открыт системный Chrome (channel=chrome)")
         return context
     except Exception:
         print("· Системный Chrome не найден — открываю встроенный Chromium")
-        return p.chromium.launch_persistent_context(
-            PROFILE_DIR, headless=False, args=args, no_viewport=True,
-            user_agent=_UA, locale="ru-RU", timezone_id="Europe/Moscow",
-        )
+        if not employer:
+            options["user_agent"] = _UA
+        return p.chromium.launch_persistent_context(profile, **options)
 
 
 def _is_authed(context) -> bool:
@@ -110,14 +101,102 @@ def save_session(state, *, sync_admin=True):
     if admin_path is not None and admin_path not in paths:
         paths.append(admin_path)
     for path in paths:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:
-            try:
-                json.dump(state, temporary, ensure_ascii=False)
-                temporary.close()
-                os.replace(temporary.name, path)
-            finally:
-                Path(temporary.name).unlink(missing_ok=True)
+        _write_session(path, state)
+
+
+def _write_session(path, state):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:
+        try:
+            json.dump(state, temporary, ensure_ascii=False)
+            temporary.close()
+            os.replace(temporary.name, path)
+        finally:
+            Path(temporary.name).unlink(missing_ok=True)
+
+
+def _employer_paths_isolated() -> bool:
+    admin = Path(ROOT) / (os.environ.get("ADMIN_RUNTIME_SECRETS_DIR") or "secrets/admin-runtime")
+    protected = [Path(PROFILE_DIR), Path(DEFAULT_SESSION), Path(SESSION_FILE), admin, _admin_session_path()]
+    for path in (EMPLOYER_PROFILE, EMPLOYER_SESSION, EMPLOYER_RUNTIME):
+        if path.is_symlink():
+            return False
+        target = path.resolve()
+        for other in protected:
+            if other is None:
+                continue
+            resolved = other.resolve()
+            if target.is_relative_to(resolved) or resolved.is_relative_to(target):
+                return False
+    return True
+
+
+def _hh_domain(domain: str) -> bool:
+    return domain == "hh.ru" or domain.endswith(".hh.ru")
+
+
+def _employer_authenticated(cookies) -> bool:
+    roles = {c["value"] for c in cookies if c["name"] == "hhrole"}
+    return roles == {"employer"} and any(c["name"] == "hhtoken" and c["value"] for c in cookies)
+
+
+def _employer_page(address: str) -> bool:
+    url = urlsplit(address)
+    if url.scheme != "https" or not _hh_domain(url.hostname or ""):
+        return False
+    return not url.path.startswith(("/account/login", "/account/captcha", "/captcha", "/login"))
+
+
+def _wait_for_employer(context):
+    page = context.pages[0] if context.pages else context.new_page()
+    print(f"Войди на hh.ru как работодатель. Жду до {_LOGIN_TIMEOUT} с.", flush=True)
+    page.goto("https://hh.ru/account/login?role=employer", wait_until="domcontentloaded")
+    deadline = time.monotonic() + _LOGIN_TIMEOUT
+    while time.monotonic() < deadline:
+        if _employer_authenticated(context.cookies("https://hh.ru/")) and _employer_page(page.url):
+            state = context.storage_state()
+            cookies = [c for c in state["cookies"] if _hh_domain(c["domain"])]
+            if _employer_authenticated(cookies) and _employer_page(page.url):
+                origins = [o for o in state["origins"] if _hh_domain(urlsplit(o["origin"]).hostname or "")]
+                return {"cookies": cookies, "origins": origins}
+        time.sleep(0.5)
+    return None
+
+
+def sync_employer_session():
+    """В контейнер монтируется только каталог работодателя, без профилей Chrome."""
+    if not _employer_paths_isolated():
+        raise ValueError("Конфликт путей сессии")
+    EMPLOYER_RUNTIME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=EMPLOYER_RUNTIME) as tmp:
+        link = Path(tmp) / "session.json"
+        os.link(EMPLOYER_SESSION, link, follow_symlinks=False)
+        os.replace(link, EMPLOYER_RUNTIME / "session.json")
+
+
+def employer_login() -> int:
+    try:
+        if not _employer_paths_isolated():
+            print("Пути профиля или сессии работодателя пересекаются с данными соискателя или админки.")
+            return 1
+        EMPLOYER_PROFILE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with sync_playwright() as p, closing(_open_context(p, employer=True)) as context:
+            state = _wait_for_employer(context)
+            if state is None:
+                print("Вход работодателя не завершён. Файл сессии остался без изменений.")
+                return 1
+            _write_session(EMPLOYER_SESSION, state)
+            sync_employer_session()
+            print(f"Сессия работодателя сохранена в {EMPLOYER_SESSION}", flush=True)
+            if sys.stdin is not None and sys.stdin.isatty():
+                try:
+                    input("Нажми Enter, чтобы закрыть браузер.")
+                except (EOFError, KeyboardInterrupt):
+                    pass
+        return 0
+    except Exception as error:
+        print(f"Не удалось завершить вход работодателя ({type(error).__name__}).")
+        return 1
 
 
 def _check_existing_session(page):
@@ -203,4 +282,6 @@ def _wait_for_login(context) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--employer", action="store_true", help="войти как работодатель")
+    sys.exit(employer_login() if parser.parse_args().employer else main())

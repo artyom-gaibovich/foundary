@@ -9,6 +9,8 @@ import { type Version } from './resumes/model';
 const OperationsPage = lazy(() => import('./operations/OperationsPage').then(module => ({ default: module.OperationsPage })));
 const DemandPage = lazy(() => import('./demand/DemandPage').then(module => ({ default: module.DemandPage })));
 const CollectionPage = lazy(() => import('./collection/CollectionPage').then(module => ({ default: module.CollectionPage })));
+const ResumeCollection = lazy(() => import('./resumeCollection/CollectionPage'));
+const ResumeCatalog = lazy(() => import('./resumeCollection/CatalogPage'));
 const VacancyMatchesPage = lazy(() => import('./collection/VacancyMatchesPage').then(module => ({ default: module.VacancyMatchesPage })));
 const CoverLetterPage = lazy(() => import('./employer/CoverLetterPage').then(module => ({ default: module.CoverLetterPage })));
 
@@ -90,7 +92,7 @@ function ResumeDocument({ version }: { version: Version }) {
   </article>;
 }
 
-type Route = 'resume' | 'demand' | 'collection' | 'matches' | 'adaptation' | 'cover-letter' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
+type Route = 'resume' | 'demand' | 'collection' | 'resumeCollection' | 'resumeCatalog' | 'matches' | 'adaptation' | 'cover-letter' | 'design' | 'professions' | 'rules' | 'operations' | 'connections';
 const routes: Record<Route, { title: string; path: string }> = {
   resume: { title: 'Резюме', path: '/' },
   design: { title: 'Направления', path: '/profession-design' },
@@ -99,6 +101,8 @@ const routes: Record<Route, { title: string; path: string }> = {
   demand: { title: 'Вакансии и выборки', path: '/demand' },
   matches: { title: 'Совпадения', path: '/vacancy-matches' },
   collection: { title: 'Сбор вакансий', path: '/vacancy-collection' },
+  resumeCollection: { title: 'Сбор резюме', path: '/resume-collection' },
+  resumeCatalog: { title: 'Резюме и выборки', path: '/resume-catalog' },
   adaptation: { title: 'Адаптация резюме', path: '/adaptation' },
   'cover-letter': { title: 'Письмо по ссылке', path: '/cover-letter' },
   operations: { title: 'Операции', path: '/operations' },
@@ -156,6 +160,7 @@ export function App() {
         renderVersion={version => <ResumeDocument key={version.version_id} version={version} />} />
       </> : route === 'adaptation' ? <AdaptationPage /> : route === 'cover-letter'
         ? <CoverLetterPage />
+        : route === 'resumeCollection' ? <ResumeCollection /> : route === 'resumeCatalog' ? <ResumeCatalog />
         : route === 'matches' ? <VacancyMatchesPage /> : route === 'collection' ? <CollectionPage /> : <DemandPage />}
       </Suspense></main></div></div></>;
 }

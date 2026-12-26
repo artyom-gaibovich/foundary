@@ -59,6 +59,10 @@ from foundary.runs.infrastructure.execution import (
 from foundary.runs.infrastructure.execution_read import PostgresOperationReader
 from foundary.files.application.artifacts import SaveFileUseCase, ReadFileUseCase
 from foundary.files.infrastructure.local import LocalFileWriter, LocalFileReader
+from foundary.demand.application.resume_worker import ResumeWorker
+from foundary.demand.infrastructure.resume_queue import ResumeQueue
+from foundary.demand.infrastructure.resume_hh import ResumeSource
+from foundary.demand.infrastructure.resume_catalog import ResumeCatalog
 from foundary.demand.application.collection import VacancyCollectionWorker
 from foundary.demand.application.collection_extraction import DirectionExtraction, VacancyExtraction
 from foundary.demand.application.manual_extraction import ManualExtraction, ManualExtractionWorker
@@ -133,6 +137,9 @@ class Services:
     manual_extraction: ManualExtraction
     vacancy_matches: MatchStore
     vacancy_push: WebPush
+    resume_catalog: ResumeCatalog
+    resume_queue: ResumeQueue
+    resume_source: ResumeSource
     collection: PostgresCollectionStore
     collection_connection: Callable
     read_unavailable: ReadUnavailableUseCase
@@ -169,6 +176,16 @@ def collection_connection(reader, connection_id):
     if connection["adapter_type"] != PROVIDER:
         raise ApplicationError("COLLECTION_CONNECTION_INVALID", "Выберите подключение OpenAI-compatible.")
     return connection
+
+
+def employer_source(queue):
+    path = os.environ.get("FOUNDARY_EMPLOYER_SESSION_FILE", "secrets/hh_employer_session.json")
+    return ResumeSource(path, queue.verified)
+
+
+def build_resume_worker(db):
+    queue = ResumeQueue(db)
+    return ResumeWorker(queue, employer_source(queue), ResumeCatalog(db))
 
 
 def build_collection_worker(db):
@@ -216,6 +233,7 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
     commands = PostgresOperationCommands(db, accept_design=accept_design, source_admission=require_reviewed_source,
                                          check_adaptation=adaptation_decisions.check)
     version_writer = PostgresVersionWriter(db)
+    resume_queue = ResumeQueue(db)
     collection = PostgresCollectionStore(db)
     vacancies = ClickHouseVacancyReader(collection.sample_card_ids)
     demand = build_demand(db, vacancies)
@@ -279,6 +297,9 @@ def build_services(db, files_root, *, master_key_path=None, hh_browser=None):
                                            PostgresManualExtractionStore(db)),
         vacancy_matches=MatchStore(db),
         vacancy_push=WebPush.from_environment(),
+        resume_queue=resume_queue,
+        resume_source=employer_source(resume_queue),
+        resume_catalog=ResumeCatalog(db),
         collection=collection,
         collection_connection=partial(collection_connection, connections),
         read_unavailable=ReadUnavailableUseCase(run_reader),

@@ -38,7 +38,7 @@ def run_provider_worker(db, migrations):
     worker = build_provider_worker(db, f"provider-{new_id()}")
     done = Event()
     extraction = build_manual_extraction_worker(db)
-    Thread(target=poll_manual_extractions, args=(extraction, done), name="vacancy-extraction", daemon=True).start()
+    Thread(target=poll_background_worker, args=(extraction, done, "VACANCY_EXTRACTION_WORKER_FAILED"), name="vacancy-extraction", daemon=True).start()
     try:
         while True:
             try:
@@ -53,7 +53,7 @@ def run_provider_worker(db, migrations):
         done.set()
 
 
-def poll_manual_extractions(worker, done):
+def poll_background_worker(worker, done, failure_code):
     while not done.is_set():
         try:
             if worker.run_one():
@@ -63,17 +63,20 @@ def poll_manual_extractions(worker, done):
                 write_event("operation.maintenance.failed", level="ERROR", outcome="failed", error_code=error.code)
         except Exception:
             write_event("operation.maintenance.failed", level="ERROR", outcome="failed",
-                        error_code="VACANCY_EXTRACTION_WORKER_FAILED")
+                        error_code=failure_code)
         done.wait(POLL)
 
 
 def run_collection_worker(db, migrations):
-    from foundary.runtime.bootstrap import build_collection_worker, build_match_worker
+    from foundary.runtime.bootstrap import build_collection_worker, build_match_worker, build_resume_worker
 
     configure_runtime_logging("worker")
     db.ready(migrations)
     worker = build_collection_worker(db)
     matches = build_match_worker(db)
+    done = Event()
+    Thread(target=poll_background_worker, name="resume-collection", daemon=True,
+           args=(build_resume_worker(db), done, "RESUME_COLLECTION_WORKER_FAILED")).start()
     try:
         while True:
             try:
@@ -90,6 +93,8 @@ def run_collection_worker(db, migrations):
             sleep(POLL)
     except KeyboardInterrupt:
         return 0
+    finally:
+        done.set()
 
 
 def main():

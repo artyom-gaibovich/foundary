@@ -29,6 +29,8 @@ from foundary.settings.domain.design_proposal import OPERATION_KIND as DESIGN_OP
 from foundary.runs.application.connections import SaveConnection
 from foundary.runtime.design_api import design_routes
 from foundary.runtime.adaptation_api import adaptation_routes
+from foundary.runtime.resume_catalog_api import resume_catalog_routes
+from foundary.runtime.resume_collection_api import resume_collection_routes
 from foundary.runtime.collection_api import collection_routes
 from foundary.runtime.demand_api import demand_routes
 from foundary.runtime.employer_api import employer_routes
@@ -209,6 +211,8 @@ def create_app(services, *, readiness, storage_status, static_dir=None, executio
     app.include_router(resume_routes(services.resume_import))
     app.include_router(demand_routes(services))
     app.include_router(collection_routes(services))
+    app.include_router(resume_collection_routes(services))
+    app.include_router(resume_catalog_routes(services))
     app.include_router(match_routes(services))
     app.include_router(adaptation_routes(services))
     app.include_router(employer_routes(services))

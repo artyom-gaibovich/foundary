@@ -1,7 +1,7 @@
 .PHONY: help init init-host init-env init-dirs init-gitignore init-ssh-key init-ssh-config \
 	openspec-init db-up db-schema db-apply db-down db-reset db-psql backend-venv review resume-parse resume-md \
 	adapt-plan adapt-plan-point adapt-save adapt-diff reject-analysis cover-letter hh-publish hh-login \
-	rules-show vacancy-fetch
+	hh-employer-login rules-show vacancy-fetch
 
 # Сервисы Foundary описаны в docker-compose.yaml.
 COMPOSE_DB = docker compose -f docker-compose.yaml
@@ -280,6 +280,10 @@ hh-publish: ## Публикация резюме в analysis.publication (VERSIO
 hh-login: ## Интерактивный вход на hh.ru для сбора вакансий и публикации резюме
 	@set -a; . ./.env 2>/dev/null; set +a; \
 		./.venv/bin/python tools/publish/login.py
+
+hh-employer-login: ## Войти на hh.ru как работодатель и сохранить отдельную сессию
+	@set -a; . ./.env 2>/dev/null; set +a; \
+		./.venv/bin/python tools/publish/login.py --employer
 
 .PHONY: hh-collection-up
 

@@ -117,10 +117,12 @@ services:
     environment:
       <<: *admin-environment
       FOUNDARY_LOKI_PUSH_URL: ${FOUNDARY_LOKI_PUSH_URL:-}
+      FOUNDARY_EMPLOYER_SESSION_FILE: /run/foundary-employer/session.json
       FOUNDARY_HH_SESSION_FILE: ${ADMIN_HH_SESSION_PATH_IN_CONTAINER:-/run/foundary-secrets/hh_session.json}
     ports:
       - "127.0.0.1:${ADMIN_HTTP_PORT}:8080"
     volumes:
+      - ${ADMIN_EMPLOYER_SESSION_DIR:-./secrets/hh-employer-runtime}:/run/foundary-employer:ro
       - foundary-admin-files:/var/lib/foundary/files
       - foundary-admin-backups:/var/lib/foundary/backups
       - ${ADMIN_RUNTIME_SECRETS_DIR:-./secrets/admin-runtime}:/run/foundary-secrets:ro
@@ -165,9 +167,11 @@ services:
     environment:
       <<: *admin-environment
       FOUNDARY_LOKI_PUSH_URL: ${FOUNDARY_LOKI_PUSH_URL:-}
+      FOUNDARY_EMPLOYER_SESSION_FILE: /run/foundary-employer/session.json
       FOUNDARY_HH_SESSION_FILE: ${ADMIN_HH_SESSION_PATH_IN_CONTAINER:-/run/foundary-secrets/hh_session.json}
     command: ["foundary-admin", "collection-worker"]
     volumes:
+      - ${ADMIN_EMPLOYER_SESSION_DIR:-./secrets/hh-employer-runtime}:/run/foundary-employer:ro
       - ${ADMIN_RUNTIME_SECRETS_DIR:-./secrets/admin-runtime}:/run/foundary-secrets:ro
     depends_on:
       foundary-admin-api:
